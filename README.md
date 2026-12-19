@@ -106,7 +106,7 @@ Web 登录后进入**机器人**：创建机器人 → 生成令牌（选 delega
 
 ## 客户端下载
 
-登录页右上角与登录后的顶栏都有 **下载客户端** 按钮；未登录、已登录都可在同一个弹层里下载全部平台，无需先创建账号。移动端与 Web 静态包发布在 [Hearth 客户端 Release · clients-0.2.7](https://github.com/smrwang/hearth/releases/tag/clients-0.2.7)。
+登录页右上角与登录后的顶栏都有 **下载客户端** 按钮；未登录、已登录都可在同一个弹层里下载全部平台，无需先创建账号。移动端与 Web 静态包发布在 [Hearth 客户端 Release · clients-0.2.8](https://github.com/smrwang/hearth/releases/tag/clients-0.2.8)。
 
 - Android / HarmonyOS NEXT / Windows / Linux / Web 静态包
 
@@ -115,8 +115,8 @@ Web 登录后进入**机器人**：创建机器人 → 生成令牌（选 delega
 | 客户端 | 产物 | 连接方式 | 说明 |
 |---|---|---|---|
 | Web | 内嵌于服务端 | 打开服务器 URL | 全功能，桌面与手机宽度自适应 |
-| Android | [Hearth-Android-0.2.7.apk](https://github.com/smrwang/hearth/releases/download/clients-0.2.7/Hearth-Android-0.2.7.apk) | 扫码 / 手输地址 | minSdk 26 / target 34；内置 SPA；release 变体使用本地 debug 签名 |
-| HarmonyOS NEXT | [Hearth-HarmonyOS-0.2.7.hap](https://github.com/smrwang/hearth/releases/download/clients-0.2.7/Hearth-HarmonyOS-0.2.7.hap) | Scan Kit 扫码 / 手输地址 | API 12 兼容目标；内置 SPA；自签测试证书；后台推送未接入 |
+| Android | [Hearth-Android-0.2.8.apk](https://github.com/smrwang/hearth/releases/download/clients-0.2.8/Hearth-Android-0.2.8.apk) | 扫码 / 手输地址 | minSdk 26 / target 34；内置 SPA；release 变体使用本地 debug 签名 |
+| HarmonyOS NEXT | [Hearth-HarmonyOS-0.2.8.hap](https://github.com/smrwang/hearth/releases/download/clients-0.2.8/Hearth-HarmonyOS-0.2.8.hap) | Scan Kit 扫码 / 手输地址 | API 12 兼容目标；内置 SPA；自签测试证书；后台推送未接入 |
 | 桌面（Linux） | 从 `desktop/` 源码构建 | 手输地址 / 粘贴 `hearth://connect?...` | Tauri 2；WebKitGTK；预编译产物不纳入仓库 |
 | 桌面（Windows） | 通过 GitHub Actions 或 Windows 环境构建 | 同上 | 构建配置见 `.github/workflows/ci.yml` |
 
@@ -176,3 +176,15 @@ cd harmony && hvigorw --mode module -p module=entry@default -p product=default -
 - **浏览器回归**：1440×900 与 390×844 下检查聊天、群目录、消息中心、机器人、管理后台、注册页与强制改密弹窗；无横向溢出，console error 与 pageerror 为 0。
 - **脱敏扫描**：当前工作树执行 `git grep -nE '\b([0-9]{1,3}\.){3}[0-9]{1,3}\b|/opt/[a-z]+|/home/[a-z]+|BEGIN [A-Z ]*PRIVATE KEY|hth_[A-Za-z0-9]+'` 结果为 0 行；个人域名、用户名、服务名关键词扫描为 0 行。示例密码仅保留占位符与测试默认值，不包含真实凭据。旧二进制产物已移除，仓库历史重建为单一脱敏提交，旧标签已指向新提交。
 - **已知未验收项**：Android/HarmonyOS 真机安装未验证；`mustChangePassword` 的强制改密由前端弹窗阻断，未对所有后端读接口做硬拦截；发布通知分批插入未做超大用户量压测；群目录/审批通知未做高并发压测。
+
+### 验证记录（2026-12-19，第二轮迭代）
+
+- **群功能增强**：全员禁言、成员定时禁言与到期自动恢复、成员搜索、入群欢迎语、精华消息上限 3 条与点击跳转、踢人可禁止再次加入；入群接口对被禁止用户返回 403；成员状态通过 WebSocket `member.updated` 刷新（Go 测试 + API/浏览器验证）。
+- **流程图看板**：任务依赖 API 与流程图视图完成；A→B→C→A 成环返回 400 并带环路径，正常两跳依赖保存 200；Mermaid flowchart + ELK 布局在浏览器渲染成功。
+- **项目小项**：任务外部链接、项目 Wiki 文档增改删、列表/看板/流程图三视图、任务总数/已完成/进行中/逾期统计卡完成。
+- **反馈体验**：管理员可配置反馈模板，提交页按模板渲染输入项并写入正文；列表支持标题/正文搜索；提交人 24 小时内可编辑，他人 403；提交人自动订阅，评论/状态变更给订阅者落站内通知（Go 测试 + 浏览器验证）。
+- **管理与性能**：管理概览新增待审核注册、近 7 天反馈、未读公告卡片，待审核注册可跳转；SQLite 备份端点仅管理员可用并返回 SQLite 文件；移除会话列表轮询；图片附件生成 ≤800px WebP 缩略图，消息气泡内附件 chip 使用浅底深字，输入框不变。
+- **可达性**：空群目录按权限展示“创建第一个群”或联系管理员提示；无会话页提供私聊/建群入口；群面板默认展示加入方式、目录可见性与全员禁言；群头部增加“群设置”文字；新建群后自动打开群设置；普通用户首登提示权限范围。
+- **自动化检查**：`go vet ./...`、`go test ./...` 通过（22 个 Go 测试）；`scripts/smoke.sh` 128 PASS / 0 FAIL；`cd web && npm run build` 通过；Android/HarmonyOS 0.2.8 构建通过。
+- **浏览器回归**：1440×900 下检查项目流程图/列表/文档、群面板默认设置、反馈模板、管理仪表盘；390×844 下检查项目页与导航，无横向溢出、console error 与 pageerror 为 0。
+- **脱敏自查**：新提交只包含通用示例与测试数据，未新增个人域名、IP、账号、路径或密钥；按既有扫描正则复查结果 0 行（示例占位与测试默认密码除外）。

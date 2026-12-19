@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -373,6 +374,7 @@ func (s *Server) handleAdminUpdateUser(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAdminStats(w http.ResponseWriter, r *http.Request) {
+	p := contextPrincipal(r.Context())
 	var st AdminStats
 	countArgs := []struct {
 		query string
@@ -394,6 +396,10 @@ func (s *Server) handleAdminStats(w http.ResponseWriter, r *http.Request) {
 	if s.hub != nil {
 		st.Online = s.hub.onlineCount()
 	}
+	weekAgo := time.Now().UTC().Add(-7 * 24 * time.Hour).Format(time.RFC3339Nano)
+	_ = s.db.QueryRow(`SELECT COUNT(*) FROM registration_requests WHERE status = 'pending'`).Scan(&st.PendingRegistrations)
+	_ = s.db.QueryRow(`SELECT COUNT(*) FROM feedback WHERE deleted_at IS NULL AND created_at >= ?`, weekAgo).Scan(&st.WeekFeedback)
+	_ = s.db.QueryRow(`SELECT COUNT(*) FROM notifications WHERE user_id = ? AND type = 'announcement' AND read = 0`, p.User.ID).Scan(&st.UnreadAnnouncements)
 	writeJSON(w, http.StatusOK, st)
 }
 
@@ -448,13 +454,21 @@ func (s *Server) handleAdminAudit(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"items": items, "total": total})
 }
 
-func scanInvite(sc rowScanner) (Invite, error) {
+func (s *Server) scanInvite(sc rowScanner) (Invite, error) {
 	var inv Invite
 	var active int
 	var expires sql.NullString
-	err := sc.Scan(&inv.ID, &inv.Code, &inv.MaxUses, &inv.UsedCount, &expires, &inv.CreatedAt, &active)
+	var note string
+	var createdBy sql.NullInt64
+	err := sc.Scan(&inv.ID, &inv.Code, &inv.MaxUses, &inv.UsedCount, &expires, &inv.CreatedAt, &active, &note, &createdBy)
 	if err != nil {
 		return inv, err
+	}
+	inv.Note = note
+	if createdBy.Valid {
+		if u, err := s.userByID(createdBy.Int64); err == nil {
+			inv.CreatedBy = &u
+		}
 	}
 	inv.Active = active != 0 && inv.UsedCount < inv.MaxUses
 	if expires.Valid {
@@ -468,7 +482,7 @@ func scanInvite(sc rowScanner) (Invite, error) {
 }
 
 func (s *Server) handleAdminListInvites(w http.ResponseWriter, r *http.Request) {
-	rows, err := s.db.Query(`SELECT id, code, max_uses, used_count, expires_at, created_at, active FROM invites WHERE auto_embed = 0 ORDER BY id DESC`)
+	rows, err := s.db.Query(`SELECT id, code, max_uses, used_count, expires_at, created_at, active, note, created_by FROM invites WHERE auto_embed = 0 ORDER BY id DESC`)
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -476,7 +490,7 @@ func (s *Server) handleAdminListInvites(w http.ResponseWriter, r *http.Request) 
 	defer rows.Close()
 	items := []Invite{}
 	for rows.Next() {
-		inv, err := scanInvite(rows)
+		inv, err := s.scanInvite(rows)
 		if err != nil {
 			s.fail(w, r, err)
 			return
@@ -493,8 +507,9 @@ func (s *Server) handleAdminListInvites(w http.ResponseWriter, r *http.Request) 
 func (s *Server) handleAdminCreateInvite(w http.ResponseWriter, r *http.Request) {
 	p := contextPrincipal(r.Context())
 	var req struct {
-		MaxUses        *int `json:"maxUses"`
-		ExpiresInHours *int `json:"expiresInHours"`
+		MaxUses        *int   `json:"maxUses"`
+		ExpiresInHours *int   `json:"expiresInHours"`
+		Note           string `json:"note"`
 	}
 	if err := decodeJSONBody(w, r, &req); err != nil {
 		s.fail(w, r, err)
@@ -516,6 +531,11 @@ func (s *Server) handleAdminCreateInvite(w http.ResponseWriter, r *http.Request)
 		s.fail(w, r, badRequest("invalid_expires_in_hours", "expiresInHours 无效"))
 		return
 	}
+	note := strings.TrimSpace(req.Note)
+	if len([]rune(note)) > 200 {
+		s.fail(w, r, badRequest("invalid_note", "邀请码用途最多 200 个字符"))
+		return
+	}
 	var expiresAt any
 	if hours > 0 {
 		expiresAt = time.Now().UTC().Add(time.Duration(hours) * time.Hour).Format(time.RFC3339Nano)
@@ -527,8 +547,8 @@ func (s *Server) handleAdminCreateInvite(w http.ResponseWriter, r *http.Request)
 			s.fail(w, r, err)
 			return
 		}
-		res, err := s.db.Exec(`INSERT INTO invites(code, max_uses, used_count, expires_at, created_at, active, created_by, auto_embed) VALUES (?, ?, 0, ?, ?, 1, ?, 0)`,
-			code, maxUses, expiresAt, nowString(), p.User.ID)
+		res, err := s.db.Exec(`INSERT INTO invites(code, max_uses, used_count, expires_at, created_at, active, created_by, auto_embed, note) VALUES (?, ?, 0, ?, ?, 1, ?, 0, ?)`,
+			code, maxUses, expiresAt, nowString(), p.User.ID, note)
 		if err == nil {
 			id, _ = res.LastInsertId()
 			break
@@ -542,12 +562,12 @@ func (s *Server) handleAdminCreateInvite(w http.ResponseWriter, r *http.Request)
 		s.fail(w, r, errors.New("could not generate a unique invite code"))
 		return
 	}
-	inv, err := scanInvite(s.db.QueryRow(`SELECT id, code, max_uses, used_count, expires_at, created_at, active FROM invites WHERE id = ?`, id))
+	inv, err := s.scanInvite(s.db.QueryRow(`SELECT id, code, max_uses, used_count, expires_at, created_at, active, note, created_by FROM invites WHERE id = ?`, id))
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
-	s.addAudit(p.User.ID, "invite.create", strconv.FormatInt(id, 10), "maxUses="+strconv.Itoa(maxUses))
+	s.addAudit(p.User.ID, "invite.create", strconv.FormatInt(id, 10), "maxUses="+strconv.Itoa(maxUses)+"; note="+note)
 	writeJSON(w, http.StatusCreated, inv)
 }
 
@@ -1004,4 +1024,33 @@ func (s *Server) handleAdminDeleteRelease(w http.ResponseWriter, r *http.Request
 	}
 	s.addAudit(p.User.ID, "release.delete", strconv.FormatInt(id, 10), "")
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleAdminBackup(w http.ResponseWriter, r *http.Request) {
+	p := contextPrincipal(r.Context())
+	tmp, err := os.CreateTemp("", "hearth-backup-*.db")
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	name := tmp.Name()
+	_ = tmp.Close()
+	_ = os.Remove(name)
+	defer os.Remove(name)
+	if _, err := s.db.Exec(`VACUUM INTO ?`, name); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	f, err := os.Open(name)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	defer f.Close()
+	s.addAudit(p.senderID(), "admin.backup", "database", "download")
+	filename := "hearth-backup-" + time.Now().UTC().Format("20060102-150405") + ".db"
+	w.Header().Set("Content-Type", "application/vnd.sqlite3")
+	w.Header().Set("Content-Disposition", contentDisposition("attachment", filename))
+	w.Header().Set("Cache-Control", "no-store")
+	http.ServeContent(w, r, "", time.Time{}, f)
 }

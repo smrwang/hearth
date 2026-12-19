@@ -3,6 +3,11 @@ package hearth
 import (
 	"database/sql"
 	"errors"
+	"fmt"
+	"image"
+	_ "image/gif"
+	_ "image/jpeg"
+	_ "image/png"
 	"io"
 	"mime"
 	"mime/multipart"
@@ -14,6 +19,10 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/HugoSmits86/nativewebp"
+	xdraw "golang.org/x/image/draw"
+	_ "golang.org/x/image/webp"
 )
 
 const maxAttachmentSize = 50 * 1024 * 1024
@@ -33,20 +42,27 @@ func attachmentURL(base, key string) string {
 	return strings.TrimRight(base, "/") + "/api/v1/files/" + key
 }
 
+func attachmentThumbURL(base, key string) string {
+	return strings.TrimRight(base, "/") + "/api/v1/files/" + key + "/thumb"
+}
+
 func attachmentFromScanner(sc rowScanner, base string) (Attachment, error) {
 	var a Attachment
-	var key string
-	err := sc.Scan(&a.ID, &key, &a.Name, &a.Mime, &a.Size)
+	var key, thumb string
+	err := sc.Scan(&a.ID, &key, &a.Name, &a.Mime, &a.Size, &thumb)
 	if err != nil {
 		return a, err
 	}
 	a.Key = key
 	a.URL = attachmentURL(base, key)
+	if thumb != "" {
+		a.Thumb = attachmentThumbURL(base, key)
+	}
 	return a, nil
 }
 
 func (s *Server) attachmentsByMessageID(base string, messageID int64) ([]Attachment, error) {
-	rows, err := s.db.Query(`SELECT a.id, a.key, a.name, a.mime, a.size FROM message_attachments ma
+	rows, err := s.db.Query(`SELECT a.id, a.key, a.name, a.mime, a.size, a.thumb FROM message_attachments ma
 		JOIN attachments a ON a.id = ma.attachment_id WHERE ma.message_id = ? ORDER BY a.id`, messageID)
 	if err != nil {
 		return nil, err
@@ -64,7 +80,7 @@ func (s *Server) attachmentsByMessageID(base string, messageID int64) ([]Attachm
 }
 
 func (s *Server) attachmentByID(base string, id int64) (Attachment, error) {
-	a, err := attachmentFromScanner(s.db.QueryRow(`SELECT id, key, name, mime, size FROM attachments WHERE id = ?`, id), base)
+	a, err := attachmentFromScanner(s.db.QueryRow(`SELECT id, key, name, mime, size, thumb FROM attachments WHERE id = ?`, id), base)
 	if errors.Is(err, sql.ErrNoRows) {
 		return a, notFound("attachment_not_found", "附件不存在")
 	}
@@ -72,7 +88,7 @@ func (s *Server) attachmentByID(base string, id int64) (Attachment, error) {
 }
 
 func (s *Server) attachmentsForFeedback(base string, feedbackID int64) ([]Attachment, error) {
-	rows, err := s.db.Query(`SELECT a.id, a.key, a.name, a.mime, a.size FROM feedback_attachments fa
+	rows, err := s.db.Query(`SELECT a.id, a.key, a.name, a.mime, a.size, a.thumb FROM feedback_attachments fa
 		JOIN attachments a ON a.id = fa.attachment_id WHERE fa.feedback_id = ? ORDER BY a.id`, feedbackID)
 	if err != nil {
 		return nil, err
@@ -266,11 +282,23 @@ func (s *Server) handleUploadAttachment(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	cleanup = false
+	thumbName := ""
+	if strings.HasPrefix(mediaType, "image/") {
+		candidate := key + ".thumb.webp"
+		if err := createImageThumbnail(finalPath, filepath.Join(dir, candidate), 800); err == nil {
+			thumbName = candidate
+		} else {
+			s.logger.Printf("image thumbnail failed: %v", err)
+		}
+	}
 	now := nowString()
-	res, err := s.db.Exec(`INSERT INTO attachments(key, name, mime, size, uploader_id, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
-		key, originalName, mediaType, total, p.senderID(), now)
+	res, err := s.db.Exec(`INSERT INTO attachments(key, name, mime, size, thumb, uploader_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		key, originalName, mediaType, total, thumbName, p.senderID(), now)
 	if err != nil {
 		_ = os.Remove(finalPath)
+		if thumbName != "" {
+			_ = os.Remove(filepath.Join(dir, thumbName))
+		}
 		s.fail(w, r, err)
 		return
 	}
@@ -281,6 +309,83 @@ func (s *Server) handleUploadAttachment(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	writeJSON(w, http.StatusCreated, a)
+}
+
+func createImageThumbnail(src, dst string, maxSide int) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	img, _, err := image.Decode(in)
+	if err != nil {
+		return fmt.Errorf("decode image: %w", err)
+	}
+	b := img.Bounds()
+	w, h := b.Dx(), b.Dy()
+	if w <= 0 || h <= 0 {
+		return fmt.Errorf("empty image")
+	}
+	nw, nh := w, h
+	if w > maxSide || h > maxSide {
+		if w >= h {
+			nw = maxSide
+			nh = h * maxSide / w
+		} else {
+			nh = maxSide
+			nw = w * maxSide / h
+		}
+	}
+	canvas := image.NewRGBA(image.Rect(0, 0, nw, nh))
+	if nw == w && nh == h {
+		xdraw.Draw(canvas, canvas.Bounds(), img, b.Min, xdraw.Src)
+	} else {
+		xdraw.CatmullRom.Scale(canvas, canvas.Bounds(), img, b, xdraw.Src, nil)
+	}
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o640)
+	if err != nil {
+		return err
+	}
+	if err := nativewebp.Encode(out, canvas, &nativewebp.Options{CompressionLevel: nativewebp.DefaultCompression}); err != nil {
+		out.Close()
+		_ = os.Remove(dst)
+		return err
+	}
+	return out.Close()
+}
+
+func (s *Server) handleThumbnail(w http.ResponseWriter, r *http.Request) {
+	key := r.PathValue("key")
+	if !fileKeyRE.MatchString(key) {
+		s.fail(w, r, notFound("file_not_found", "文件不存在"))
+		return
+	}
+	var thumb string
+	err := s.db.QueryRow(`SELECT thumb FROM attachments WHERE key = ?`, key).Scan(&thumb)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && thumb == "") {
+		s.fail(w, r, notFound("thumbnail_not_found", "缩略图不存在"))
+		return
+	}
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	f, err := os.Open(filepath.Join(s.cfg.DataDir, "attachments", thumb))
+	if err != nil {
+		s.fail(w, r, notFound("thumbnail_not_found", "缩略图不存在"))
+		return
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	w.Header().Set("Content-Type", "image/webp")
+	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	w.Header().Set("Content-Length", strconv.FormatInt(info.Size(), 10))
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	http.ServeContent(w, r, "", time.Time{}, f)
 }
 
 func contentDisposition(kind, filename string) string {

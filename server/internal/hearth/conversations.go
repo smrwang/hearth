@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 )
 
 type convRow struct {
@@ -429,8 +430,9 @@ func (s *Server) messageByID(base string, id int64) (*Message, error) {
 	var senderID int64
 	var replyTo, onBehalf sql.NullInt64
 	var clientID, editedAt, deletedAt sql.NullString
-	err := s.db.QueryRow(`SELECT id, conversation_id, sender_id, content, content_type, reply_to_id, client_id, on_behalf_of_id, created_at, edited_at, deleted_at
-		FROM messages WHERE id = ?`, id).Scan(&m.ID, &m.ConversationID, &senderID, &m.Content, &m.ContentType, &replyTo, &clientID, &onBehalf, &m.CreatedAt, &editedAt, &deletedAt)
+	var pinned int
+	err := s.db.QueryRow(`SELECT id, conversation_id, sender_id, content, content_type, reply_to_id, client_id, on_behalf_of_id, created_at, edited_at, deleted_at, pinned
+		FROM messages WHERE id = ?`, id).Scan(&m.ID, &m.ConversationID, &senderID, &m.Content, &m.ContentType, &replyTo, &clientID, &onBehalf, &m.CreatedAt, &editedAt, &deletedAt, &pinned)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, notFound("message_not_found", "消息不存在")
 	}
@@ -442,6 +444,7 @@ func (s *Server) messageByID(base string, id int64) (*Message, error) {
 		return nil, err
 	}
 	m.Sender = sender
+	m.Pinned = pinned != 0
 	m.Attachments = []Attachment{}
 	if replyTo.Valid {
 		idv := replyTo.Int64
@@ -579,6 +582,23 @@ func (s *Server) createMessage(base string, p *principal, in createMessageInput)
 	}
 	if p.User.Status != "active" || (p.Agent != nil && p.Agent.Status != "active") {
 		return nil, forbidden("account_disabled", "账号已禁用")
+	}
+	if conv.Kind == "group" && conv.GroupID.Valid {
+		var allMuted int
+		var role string
+		var mutedUntil sql.NullString
+		err := s.db.QueryRow(`SELECT COALESCE(g.all_muted, 0), COALESCE(gm.role, ''), gm.muted_until
+			FROM groups g LEFT JOIN group_members gm ON gm.group_id = g.id AND gm.user_id = ? AND gm.banned = 0
+			WHERE g.id = ?`, p.User.ID, conv.GroupID.Int64).Scan(&allMuted, &role, &mutedUntil)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
+		if allMuted != 0 && role != "owner" && role != "admin" {
+			return nil, forbidden("group_all_muted", "群全员禁言中")
+		}
+		if mutedUntil.Valid && mutedUntil.String != "" && parseTime(mutedUntil.String).After(timeNow()) {
+			return nil, forbidden("group_muted", "你已被禁言至 "+parseTime(mutedUntil.String).In(time.Local).Format("15:04"))
+		}
 	}
 	if in.ContentType == "" {
 		in.ContentType = "text"
@@ -961,4 +981,127 @@ func (s *Server) handleReadConversation(w http.ResponseWriter, r *http.Request) 
 		s.hub.broadcastToUsers(ids, "conversation.read", map[string]any{"conversationId": convID, "userId": p.User.ID, "messageId": lastRead})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"lastReadMessageId": lastRead})
+}
+
+func (s *Server) handleListPinnedMessages(w http.ResponseWriter, r *http.Request) {
+	p := contextPrincipal(r.Context())
+	convID, err := pathID(r, "id")
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	conv, err := s.convByID(convID)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if _, _, _, err := s.requireConversationMember(convID, p.User.ID); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if conv.Kind != "group" {
+		writeJSON(w, http.StatusOK, map[string]any{"items": []Message{}})
+		return
+	}
+	rows, err := s.db.Query(`SELECT id FROM messages WHERE conversation_id = ? AND pinned = 1 AND deleted_at IS NULL ORDER BY id DESC LIMIT 3`, convID)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	ids := []int64{}
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			s.fail(w, r, err)
+			return
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		s.fail(w, r, err)
+		return
+	}
+	rows.Close()
+	items := make([]Message, 0, len(ids))
+	for _, id := range ids {
+		msg, err := s.messageByID(s.baseURL(r), id)
+		if err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		items = append(items, *msg)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+func (s *Server) setMessagePinned(w http.ResponseWriter, r *http.Request, pinned bool) {
+	p := contextPrincipal(r.Context())
+	id, err := pathID(r, "id")
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	msg, err := s.messageByID(s.baseURL(r), id)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	conv, err := s.convByID(msg.ConversationID)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if conv.Kind != "group" || !conv.GroupID.Valid {
+		s.fail(w, r, badRequest("not_group_message", "只有群消息可以设为精华"))
+		return
+	}
+	role, err := s.groupMemberRole(conv.GroupID.Int64, p.User.ID)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if role != "owner" && role != "admin" {
+		s.fail(w, r, forbidden("forbidden", "只有群主或管理员可以设置精华消息"))
+		return
+	}
+	if msg.DeletedAt != nil {
+		s.fail(w, r, badRequest("message_deleted", "已删除的消息不能设为精华"))
+		return
+	}
+	if pinned {
+		var count int
+		if err := s.db.QueryRow(`SELECT COUNT(*) FROM messages WHERE conversation_id = ? AND pinned = 1 AND deleted_at IS NULL`, msg.ConversationID).Scan(&count); err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		if !msg.Pinned && count >= 3 {
+			s.fail(w, r, badRequest("pin_limit", "每个群最多保留 3 条精华消息"))
+			return
+		}
+	}
+	if _, err := s.db.Exec(`UPDATE messages SET pinned = ? WHERE id = ?`, boolInt(pinned), id); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	updated, err := s.messageByID(s.baseURL(r), id)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if s.hub != nil {
+		if ids, err := s.conversationParticipantIDs(msg.ConversationID); err == nil {
+			s.hub.broadcastToUsers(ids, "message.updated", map[string]any{"conversationId": msg.ConversationID, "messageId": id, "pinned": pinned})
+		}
+	}
+	writeJSON(w, http.StatusOK, updated)
+}
+
+func (s *Server) handlePinMessage(w http.ResponseWriter, r *http.Request) {
+	s.setMessagePinned(w, r, true)
+}
+
+func (s *Server) handleUnpinMessage(w http.ResponseWriter, r *http.Request) {
+	s.setMessagePinned(w, r, false)
 }

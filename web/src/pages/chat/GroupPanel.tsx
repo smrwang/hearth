@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { GroupDetail, GroupJoinRequest, GroupMember, ListResponse, User } from '../../types';
 import { api, ApiError } from '../../lib/api';
@@ -108,6 +108,9 @@ export function GroupPanel({ open, onClose, groupId, currentUser, onExited }: Gr
   const [description, setDescription] = useState('');
   const [discoverable, setDiscoverable] = useState(true);
   const [joinPolicy, setJoinPolicy] = useState<'open' | 'approval' | 'closed'>('approval');
+  const [welcomeMessage, setWelcomeMessage] = useState('');
+  const [memberSearch, setMemberSearch] = useState('');
+  const [updatingSetting, setUpdatingSetting] = useState(false);
   const [saving, setSaving] = useState(false);
   const [editError, setEditError] = useState('');
   const [addBusy, setAddBusy] = useState(false);
@@ -142,6 +145,17 @@ export function GroupPanel({ open, onClose, groupId, currentUser, onExited }: Gr
     setAddOpen(false);
   }, [open]);
 
+  const filteredMembers = useMemo(() => {
+    const needle = memberSearch.trim().toLowerCase();
+    const source = data?.members || [];
+    if (!needle) return source;
+    return source.filter((member) => {
+      const name = (member.user.displayName || '').toLowerCase();
+      const username = (member.user.username || '').toLowerCase();
+      return name.includes(needle) || username.includes(needle);
+    });
+  }, [data?.members, memberSearch]);
+
   if (!data) {
     return (
       <Drawer open={open} onClose={onClose} title="群聊信息" width={500}>
@@ -174,6 +188,7 @@ export function GroupPanel({ open, onClose, groupId, currentUser, onExited }: Gr
     setDescription(group.description || '');
     setDiscoverable(group.discoverable !== false);
     setJoinPolicy((group.joinPolicy as 'open' | 'approval' | 'closed') || 'approval');
+    setWelcomeMessage(group.welcomeMessage || '');
     setEditError('');
     setEditOpen(true);
   }
@@ -187,7 +202,7 @@ export function GroupPanel({ open, onClose, groupId, currentUser, onExited }: Gr
     setSaving(true);
     setEditError('');
     try {
-      await api.patch(`/groups/${groupId}`, { name: name.trim(), announcement: announcement.trim(), description: description.trim(), discoverable, joinPolicy });
+      await api.patch(`/groups/${groupId}`, { name: name.trim(), announcement: announcement.trim(), description: description.trim(), discoverable, joinPolicy, welcomeMessage: welcomeMessage.trim() });
       toast('群聊资料已更新', 'success');
       setEditOpen(false);
       invalidate();
@@ -239,22 +254,66 @@ export function GroupPanel({ open, onClose, groupId, currentUser, onExited }: Gr
     }
   }
 
-  async function removeMember(member: GroupMember) {
+  async function removeMember(member: GroupMember, ban = false) {
     const displayName = member.user.displayName || member.user.username;
     const ok = await confirm({
-      title: '移出群聊',
-      message: `确认将 ${displayName} 移出这个群聊？`,
-      confirmText: '移出',
+      title: ban ? '移出并禁止再次加入' : '移出群聊',
+      message: ban ? `确认将 ${displayName} 移出并禁止其再次加入？` : `确认将 ${displayName} 移出这个群聊？`,
+      confirmText: ban ? '移出并禁止' : '移出',
       danger: true,
     });
     if (!ok) return;
     setBusyMemberId(member.user.id);
     try {
-      await api.delete(`/groups/${groupId}/members/${member.user.id}`);
-      toast('已移出群聊', 'success');
+      await api.delete(`/groups/${groupId}/members/${member.user.id}${ban ? '?ban=1' : ''}`);
+      toast(ban ? '已移出并加入黑名单' : '已移出群聊', 'success');
       invalidate();
     } catch (removeError) {
       toast(removeError instanceof ApiError ? removeError.message : '操作失败，请稍后重试。', 'error');
+    } finally {
+      setBusyMemberId(null);
+    }
+  }
+
+  async function updateGroupSetting(patch: Record<string, unknown>) {
+    if (updatingSetting) return;
+    setUpdatingSetting(true);
+    try {
+      await api.patch(`/groups/${groupId}`, patch);
+      toast('群设置已更新', 'success');
+      invalidate();
+    } catch (settingError) {
+      toast(settingError instanceof ApiError ? settingError.message : '群设置更新失败，请稍后重试。', 'error');
+    } finally {
+      setUpdatingSetting(false);
+    }
+  }
+
+  async function muteMember(member: GroupMember, minutes: number) {
+    if (!Number.isInteger(minutes) || minutes < 1) {
+      toast('请输入大于 0 的整数分钟数', 'error');
+      return;
+    }
+    setBusyMemberId(member.user.id);
+    try {
+      await api.post(`/groups/${groupId}/members/${member.user.id}/mute`, { minutes });
+      toast('已设置禁言', 'success');
+      invalidate();
+    } catch (muteError) {
+      toast(muteError instanceof ApiError ? muteError.message : '禁言失败，请稍后重试。', 'error');
+    } finally {
+      setBusyMemberId(null);
+    }
+  }
+
+  async function unmuteMember(member: GroupMember) {
+    setBusyMemberId(member.user.id);
+    try {
+      await api.delete(`/groups/${groupId}/members/${member.user.id}/mute`);
+      toast('已解除禁言', 'success');
+      invalidate();
+    } catch (muteError) {
+      toast(muteError instanceof ApiError ? muteError.message : '解除禁言失败，请稍后重试。', 'error');
     } finally {
       setBusyMemberId(null);
     }
@@ -333,6 +392,41 @@ export function GroupPanel({ open, onClose, groupId, currentUser, onExited }: Gr
           )}
         </section>
 
+        {canManage && (
+          <section className="group-section group-settings-inline">
+            <div className="section-heading">
+              <h3>群设置</h3>
+            </div>
+            <FormField label="加入方式" htmlFor="group-inline-join-policy" hint="修改后立即生效。">
+              <select
+                id="group-inline-join-policy"
+                className="select"
+                value={group.joinPolicy || 'approval'}
+                onChange={(event) => void updateGroupSetting({ joinPolicy: event.target.value })}
+                disabled={updatingSetting}
+              >
+                <option value="open">所有人可直接加入</option>
+                <option value="approval">需要管理员审批</option>
+                <option value="closed">仅限邀请（不可加入）</option>
+              </select>
+            </FormField>
+            <Switch
+              checked={group.discoverable !== false}
+              onChange={(checked) => void updateGroupSetting({ discoverable: checked })}
+              label="群目录可见性"
+              description="关闭后不出现在群目录。"
+              disabled={updatingSetting}
+            />
+            <Switch
+              checked={Boolean(group.allMuted)}
+              onChange={(checked) => void updateGroupSetting({ allMuted: checked })}
+              label="全员禁言"
+              description="开启后仅群主与管理员可以发言。"
+              disabled={updatingSetting}
+            />
+          </section>
+        )}
+
         <section className="group-section">
           <div className="section-heading">
             <h3>群公告</h3>
@@ -366,13 +460,24 @@ export function GroupPanel({ open, onClose, groupId, currentUser, onExited }: Gr
             )}
           </div>
 
+          <div className="group-member-search">
+            <Icon name="search" size={15} />
+            <input
+              className="input"
+              value={memberSearch}
+              onChange={(event) => setMemberSearch(event.target.value)}
+              placeholder="搜索群成员"
+              aria-label="搜索群成员"
+            />
+          </div>
           <ul className="group-member-list">
-            {members.map((member) => {
+            {filteredMembers.map((member) => {
               const memberName = member.user.displayName || member.user.username;
               const memberRole = member.role;
               const isSelf = member.user.id === currentUser.id;
               const busy = busyMemberId === member.user.id;
               const canRemove = canManage && memberRole !== 'owner' && !isSelf;
+              const canMute = canManage && memberRole !== 'owner' && !isSelf && !(role === 'admin' && memberRole === 'admin');
               const canPromote = isOwner && memberRole === 'member' && !isSelf;
               const canDemote = isOwner && memberRole === 'admin' && !isSelf;
               const canTransfer = isOwner && memberRole !== 'owner' && !isSelf;
@@ -394,8 +499,11 @@ export function GroupPanel({ open, onClose, groupId, currentUser, onExited }: Gr
                       {memberRole === 'owner' && <Icon name="crown" size={12} />}
                       {groupRoleLabels[memberRole] || memberRole}
                     </span>
+                    {member.mutedUntil && new Date(member.mutedUntil).getTime() > Date.now() && (
+                      <span className="tag tag-muted">已禁言</span>
+                    )}
                   </div>
-                  {(canPromote || canDemote || canTransfer || canRemove) && (
+                  {(canPromote || canDemote || canTransfer || canRemove || canMute) && (
                     <div className="group-member-actions">
                       {canPromote && (
                         <Button variant="ghost" size="sm" disabled={busy} icon={<Icon name="shield" size={14} />} onClick={() => void changeRole(member, 'admin')}>
@@ -412,10 +520,37 @@ export function GroupPanel({ open, onClose, groupId, currentUser, onExited }: Gr
                           转让群主
                         </Button>
                       )}
+                      {canMute && (
+                        <details className="member-manage-menu">
+                          <summary className="btn btn-ghost btn-sm">禁言</summary>
+                          <div className="member-manage-popover">
+                            <button type="button" onClick={() => void muteMember(member, 10)}>10 分钟</button>
+                            <button type="button" onClick={() => void muteMember(member, 60)}>1 小时</button>
+                            <button type="button" onClick={() => void muteMember(member, 1440)}>1 天</button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const raw = window.prompt('禁言时长（分钟）', '60');
+                                if (raw !== null) void muteMember(member, Number(raw));
+                              }}
+                            >
+                              自定义时长
+                            </button>
+                            {member.mutedUntil && new Date(member.mutedUntil).getTime() > Date.now() && (
+                              <button type="button" onClick={() => void unmuteMember(member)}>解除禁言</button>
+                            )}
+                          </div>
+                        </details>
+                      )}
                       {canRemove && (
-                        <Button variant="ghost" size="sm" disabled={busy} className="text-danger" icon={<Icon name="trash" size={14} />} onClick={() => void removeMember(member)}>
-                          移出
-                        </Button>
+                        <>
+                          <Button variant="ghost" size="sm" disabled={busy} className="text-danger" icon={<Icon name="trash" size={14} />} onClick={() => void removeMember(member)}>
+                            移出
+                          </Button>
+                          <Button variant="ghost" size="sm" disabled={busy} className="text-danger" onClick={() => void removeMember(member, true)}>
+                            移出并禁止
+                          </Button>
+                        </>
                       )}
                     </div>
                   )}
@@ -483,6 +618,18 @@ export function GroupPanel({ open, onClose, groupId, currentUser, onExited }: Gr
               onChange={(event) => setDescription(event.target.value)}
               maxLength={1000}
               placeholder="介绍一下这个群聊…"
+              disabled={saving}
+            />
+          </FormField>
+          <FormField label="入群欢迎语" htmlFor="group-edit-welcome" hint="新成员加入后由系统发送，留空则不发送。">
+            <textarea
+              id="group-edit-welcome"
+              className="textarea"
+              rows={3}
+              value={welcomeMessage}
+              onChange={(event) => setWelcomeMessage(event.target.value)}
+              maxLength={2000}
+              placeholder="欢迎加入本群！"
               disabled={saving}
             />
           </FormField>

@@ -15,6 +15,7 @@ import { Button } from '../components/Button';
 import { Drawer } from '../components/Drawer';
 import { Icon } from '../components/Icon';
 import { ForcePasswordChangeModal } from '../components/ForcePasswordChangeModal';
+import { toast } from '../lib/toast';
 
 interface NavItem {
   to: string;
@@ -88,6 +89,14 @@ export function AppShell() {
   // 新手向导是服务器部署后的一次性初始化：只对平台管理员开放，完成后永久收起。
   // 实例信息尚未加载时保持隐藏，避免完成向导后导航标签闪一下再消失。
   const setupRequired = user?.role === 'admin' && instanceQuery.data?.setupCompleted === false;
+
+  useEffect(() => {
+    if (!user || user.role !== 'user') return;
+    const key = `hearth:first-login-hint:${user.id}`;
+    if (window.localStorage.getItem(key)) return;
+    window.localStorage.setItem(key, '1');
+    toast('你的账号暂无建群/项目权限，如需使用请联系管理员。');
+  }, [user]);
 
   useEffect(() => {
     if (!setupRequired) return;
@@ -284,12 +293,17 @@ export function AppShell() {
           const conversationId = (message.data as { conversationId?: number } | undefined)?.conversationId;
           if (typeof conversationId === 'number') {
             invalidate(['messages', conversationId]);
+            invalidate(['pinned', conversationId]);
           } else {
             invalidate(['messages']);
+            invalidate(['pinned']);
           }
           invalidate(['conversations']);
           break;
         }
+        case 'member.updated':
+          invalidate(['group']);
+          break;
         case 'conversation.created':
           invalidate(['conversations']);
           break;

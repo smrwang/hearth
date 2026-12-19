@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 )
 
 var feedbackTypes = map[string]bool{"bug": true, "suggestion": true, "question": true}
@@ -32,6 +33,10 @@ func (s *Server) feedbackForViewer(base string, id, viewerID int64) (Feedback, e
 		return f, err
 	}
 	f.CanDelete = s.viewerCanDeleteFeedback(viewerID, id, reporterID)
+	f.CanEdit = viewerID == reporterID && timeNow().Sub(parseTime(f.CreatedAt)) <= 24*time.Hour
+	var watching int
+	_ = s.db.QueryRow(`SELECT COUNT(*) FROM feedback_watchers WHERE feedback_id = ? AND user_id = ?`, id, viewerID).Scan(&watching)
+	f.Watching = watching > 0
 	_ = s.db.QueryRow(`SELECT COUNT(*) FROM feedback_votes WHERE feedback_id = ?`, id).Scan(&f.Votes)
 	var voted int
 	_ = s.db.QueryRow(`SELECT COUNT(*) FROM feedback_votes WHERE feedback_id = ? AND user_id = ?`, id, viewerID).Scan(&voted)
@@ -255,6 +260,10 @@ func (s *Server) handleCreateFeedback(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if _, err := tx.Exec(`INSERT OR IGNORE INTO feedback_watchers(feedback_id, user_id, created_at) VALUES (?, ?, ?)`, id, p.User.ID, now); err != nil {
+		s.fail(w, r, err)
+		return
+	}
 	if err := tx.Commit(); err != nil {
 		s.fail(w, r, err)
 		return
@@ -317,6 +326,7 @@ func (s *Server) handleCommentFeedback(w http.ResponseWriter, r *http.Request) {
 	}
 	_, _ = s.db.Exec(`UPDATE feedback SET updated_at = ? WHERE id = ?`, now, id)
 	cid, _ := res.LastInsertId()
+	s.notifyFeedbackWatchers(id, "feedback_comment", "反馈有新评论", truncateRunes(req.Body, 180), p.User.ID, "/feedback/"+strconv.FormatInt(id, 10))
 	author, err := s.userByID(p.User.ID)
 	if err != nil {
 		s.fail(w, r, err)
@@ -482,6 +492,8 @@ func (s *Server) handleUpdateFeedback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
+		Title  *string `json:"title"`
+		Body   *string `json:"body"`
 		Status *string `json:"status"`
 	}
 	if err := decodeJSONBody(w, r, &req); err != nil {
@@ -492,19 +504,9 @@ func (s *Server) handleUpdateFeedback(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, badRequest("invalid_status", "无效的反馈状态"))
 		return
 	}
-	allowed, err := s.canManageFeedback(p, id)
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	if !allowed {
-		s.fail(w, r, forbidden("forbidden", "只有管理员或关联项目的负责人可以修改反馈状态"))
-		return
-	}
-	var oldStatus string
+	var oldStatus, oldTitle, oldBody, createdAt string
 	var reporterID int64
-	var title string
-	err = s.db.QueryRow(`SELECT status, reporter_id, title FROM feedback WHERE id = ? AND deleted_at IS NULL`, id).Scan(&oldStatus, &reporterID, &title)
+	err = s.db.QueryRow(`SELECT status, reporter_id, title, body, created_at FROM feedback WHERE id = ? AND deleted_at IS NULL`, id).Scan(&oldStatus, &reporterID, &oldTitle, &oldBody, &createdAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		s.fail(w, r, notFound("feedback_not_found", "反馈不存在"))
 		return
@@ -513,20 +515,79 @@ func (s *Server) handleUpdateFeedback(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
+	// Editing content is restricted to the reporter for 24 hours.
+	if req.Title != nil || req.Body != nil {
+		if p.User.ID != reporterID {
+			s.fail(w, r, forbidden("forbidden", "只有提交人可以编辑反馈内容"))
+			return
+		}
+		if timeNow().Sub(parseTime(createdAt)) > 24*time.Hour {
+			s.fail(w, r, forbidden("feedback_edit_expired", "反馈提交超过 24 小时，不能再编辑"))
+			return
+		}
+	}
+	if req.Title != nil {
+		v := strings.TrimSpace(*req.Title)
+		if v == "" || len([]rune(v)) > 200 {
+			s.fail(w, r, badRequest("invalid_title", "标题需为 1-200 个字符"))
+			return
+		}
+	}
+	if req.Body != nil && len([]rune(*req.Body)) > 20000 {
+		s.fail(w, r, badRequest("invalid_body", "正文过长"))
+		return
+	}
+	// Status updates keep the existing manager permission.
+	if req.Status != nil {
+		allowed, err := s.canManageFeedback(p, id)
+		if err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		if !allowed {
+			s.fail(w, r, forbidden("forbidden", "只有管理员或关联项目的负责人可以修改反馈状态"))
+			return
+		}
+	}
 	newStatus := oldStatus
 	if req.Status != nil {
 		newStatus = *req.Status
 	}
-	if newStatus != oldStatus {
-		if _, err := s.db.Exec(`UPDATE feedback SET status = ?, updated_at = ? WHERE id = ?`, newStatus, nowString(), id); err != nil {
+	if req.Title == nil && req.Body == nil && newStatus == oldStatus {
+		f, err := s.feedbackForViewer(s.baseURL(r), id, p.User.ID)
+		if err != nil {
 			s.fail(w, r, err)
 			return
 		}
-		if reporterID != p.User.ID && s.prefAllows(reporterID, "feedback") {
-			if _, err := s.notifyUser(reporterID, "feedback_status", "反馈状态更新", truncateRunes("「"+title+"」状态已更新为 "+newStatus, 180), &[]int64{p.senderID()}[0], "/feedback/"+strconv.FormatInt(id, 10)); err != nil {
-				s.logger.Printf("feedback notification failed: %v", err)
-			}
+		writeJSON(w, http.StatusOK, f)
+		return
+	}
+	sets := []string{}
+	args := []any{}
+	if req.Title != nil {
+		sets = append(sets, "title = ?")
+		args = append(args, strings.TrimSpace(*req.Title))
+	}
+	if req.Body != nil {
+		sets = append(sets, "body = ?")
+		args = append(args, *req.Body)
+	}
+	if newStatus != oldStatus {
+		sets = append(sets, "status = ?")
+		args = append(args, newStatus)
+	}
+	sets = append(sets, "updated_at = ?")
+	args = append(args, nowString(), id)
+	if _, err := s.db.Exec(`UPDATE feedback SET `+strings.Join(sets, ", ")+` WHERE id = ?`, args...); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if newStatus != oldStatus {
+		title := oldTitle
+		if req.Title != nil {
+			title = strings.TrimSpace(*req.Title)
 		}
+		s.notifyFeedbackWatchers(id, "feedback_status", "反馈状态更新", truncateRunes("「"+title+"」状态已更新为 "+newStatus, 180), p.User.ID, "/feedback/"+strconv.FormatInt(id, 10))
 		s.broadcastFeedbackUpdated(s.baseURL(r), id)
 	}
 	f, err := s.feedbackForViewer(s.baseURL(r), id, p.User.ID)
@@ -684,4 +745,67 @@ func (s *Server) broadcastFeedbackUpdated(base string, feedbackID int64) {
 		}
 		s.hub.broadcastToUsers([]int64{uid}, "feedback.updated", f)
 	}
+}
+
+func (s *Server) notifyFeedbackWatchers(feedbackID int64, typ, title, body string, actorID int64, link string) {
+	rows, err := s.db.Query(`SELECT user_id FROM feedback_watchers WHERE feedback_id = ? ORDER BY user_id`, feedbackID)
+	if err != nil {
+		return
+	}
+	ids := []int64{}
+	for rows.Next() {
+		var uid int64
+		if rows.Scan(&uid) == nil {
+			ids = append(ids, uid)
+		}
+	}
+	_ = rows.Close()
+	for _, uid := range ids {
+		if uid == actorID {
+			continue
+		}
+		if !s.prefAllows(uid, "feedback") {
+			continue
+		}
+		if _, err := s.notifyUser(uid, typ, title, body, &actorID, link); err != nil {
+			s.logger.Printf("feedback watcher notification failed: %v", err)
+		}
+	}
+}
+
+func (s *Server) handleWatchFeedback(w http.ResponseWriter, r *http.Request) {
+	p := contextPrincipal(r.Context())
+	id, err := pathID(r, "id")
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	var exists int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM feedback WHERE id = ? AND deleted_at IS NULL`, id).Scan(&exists); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if exists == 0 {
+		s.fail(w, r, notFound("feedback_not_found", "反馈不存在"))
+		return
+	}
+	if _, err := s.db.Exec(`INSERT OR IGNORE INTO feedback_watchers(feedback_id, user_id, created_at) VALUES (?, ?, ?)`, id, p.User.ID, nowString()); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"watching": true})
+}
+
+func (s *Server) handleUnwatchFeedback(w http.ResponseWriter, r *http.Request) {
+	p := contextPrincipal(r.Context())
+	id, err := pathID(r, "id")
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if _, err := s.db.Exec(`DELETE FROM feedback_watchers WHERE feedback_id = ? AND user_id = ?`, id, p.User.ID); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"watching": false})
 }

@@ -24,6 +24,7 @@ import {
 } from '../lib/format';
 import { toast } from '../lib/toast';
 import { useAuth } from '../context/AuthContext';
+import { useInstance } from '../lib/useInstance';
 import { AttachmentGallery } from '../components/AttachmentGallery';
 import { AttachmentPicker } from '../components/AttachmentPicker';
 import { Avatar } from '../components/Avatar';
@@ -93,10 +94,12 @@ interface CreateFeedbackModalProps {
 function CreateFeedbackModal({ open, onClose }: CreateFeedbackModalProps) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const { data: instance } = useInstance();
   const [type, setType] = useState<FeedbackType>('suggestion');
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
   const [attachments, setAttachments] = useState<Attachment[]>([]);
+  const [templateValues, setTemplateValues] = useState<Record<string, string>>({});
   const [uploading, setUploading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
@@ -107,6 +110,7 @@ function CreateFeedbackModal({ open, onClose }: CreateFeedbackModalProps) {
       setType('suggestion');
       setTitle('');
       setBody('');
+      setTemplateValues({});
       setAttachments([]);
     }
   }, [open]);
@@ -124,10 +128,14 @@ function CreateFeedbackModal({ open, onClose }: CreateFeedbackModalProps) {
     }
     setSubmitting(true);
     try {
+      const templateLines = (instance?.feedbackTemplate || [])
+        .map((label) => `${label}: ${(templateValues[label] || '').trim()}`)
+        .filter((line) => !line.endsWith(': '));
+      const composedBody = [templateLines.join('\n'), body.trim()].filter(Boolean).join('\n\n');
       const created = await api.post<Feedback>('/feedback', {
         type,
         title: title.trim(),
-        body: body.trim(),
+        body: composedBody,
         attachmentIds: attachments.map((item) => item.id),
       });
       void queryClient.invalidateQueries({ queryKey: ['feedback'] });
@@ -194,6 +202,18 @@ function CreateFeedbackModal({ open, onClose }: CreateFeedbackModalProps) {
             disabled={submitting}
           />
         </FormField>
+        {(instance?.feedbackTemplate || []).map((label, index) => (
+          <FormField key={label} label={label} htmlFor={`feedback-template-${index}`}>
+            <input
+              id={`feedback-template-${index}`}
+              className="input"
+              value={templateValues[label] || ''}
+              onChange={(event) => setTemplateValues((current) => ({ ...current, [label]: event.target.value }))}
+              maxLength={200}
+              disabled={submitting}
+            />
+          </FormField>
+        ))}
         <FormField label="详细描述" htmlFor="feedback-body" required hint="可以描述复现步骤、期望结果，或你对产品的建议。">
           <textarea
             id="feedback-body"
@@ -229,6 +249,7 @@ export function FeedbackListPage() {
   const [status, setStatus] = useState<FeedbackStatus | ''>('');
   const [type, setType] = useState<FeedbackType | ''>('');
   const [mine, setMine] = useState(false);
+  const [search, setSearch] = useState('');
   const [votingId, setVotingId] = useState<number | null>(null);
 
   const fParam = searchParams.get('f');
@@ -267,6 +288,11 @@ export function FeedbackListPage() {
     () => (feedbackQuery.data?.pages || []).flatMap((page) => page.items || []),
     [feedbackQuery.data],
   );
+  const filteredItems = useMemo(() => {
+    const needle = search.trim().toLowerCase();
+    if (!needle) return items;
+    return items.filter((item) => `${item.title}\n${item.body}`.toLowerCase().includes(needle));
+  }, [items, search]);
 
   async function vote(feedback: Feedback) {
     setVotingId(feedback.id);
@@ -293,7 +319,15 @@ export function FeedbackListPage() {
       </div>
 
       <div className="page-toolbar feedback-toolbar">
-        <div className="toolbar-group">
+        <div className="toolbar-group feedback-search-group">
+          <Icon name="search" size={15} />
+          <input
+            className="input"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder="搜索反馈标题或正文"
+            aria-label="搜索反馈"
+          />
           <select
             className="select select-compact"
             value={status}
@@ -336,11 +370,11 @@ export function FeedbackListPage() {
           <LoadingState label="正在加载反馈…" />
         ) : feedbackQuery.isError ? (
           <ErrorState error={feedbackQuery.error} onRetry={() => void feedbackQuery.refetch()} />
-        ) : items.length === 0 ? (
+        ) : filteredItems.length === 0 ? (
           <EmptyState
             icon="feedback"
             title="暂时没有符合条件的反馈"
-            description="换一个筛选条件，或提交新的反馈。"
+            description="换一个筛选条件或搜索词，或提交新的反馈。"
             action={
               <Button variant="primary" size="sm" icon={<Icon name="plus" size={15} />} onClick={() => setCreateOpen(true)}>
                 新建反馈
@@ -350,7 +384,7 @@ export function FeedbackListPage() {
         ) : (
           <>
             <div className="feedback-list">
-              {items.map((feedback) => (
+              {filteredItems.map((feedback) => (
                 <FeedbackCard
                   feedback={feedback}
                   key={feedback.id}
@@ -400,6 +434,12 @@ export function FeedbackDetailPage() {
   const [converting, setConverting] = useState(false);
   const [convertError, setConvertError] = useState('');
   const [commentError, setCommentError] = useState('');
+  const [editOpen, setEditOpen] = useState(false);
+  const [editTitle, setEditTitle] = useState('');
+  const [editBody, setEditBody] = useState('');
+  const [editError, setEditError] = useState('');
+  const [editSaving, setEditSaving] = useState(false);
+  const [watchSaving, setWatchSaving] = useState(false);
 
   const validId = Number.isFinite(feedbackId) && feedbackId > 0;
 
@@ -466,6 +506,46 @@ export function FeedbackDetailPage() {
       /* API 层已经提示错误。 */
     } finally {
       setStatusSaving(false);
+    }
+  }
+
+  async function handleEditSubmit(event: FormEvent) {
+    event.preventDefault();
+    if (!feedback) return;
+    if (!editTitle.trim() || !editBody.trim()) {
+      setEditError('请填写标题和正文。');
+      return;
+    }
+    setEditSaving(true);
+    setEditError('');
+    try {
+      await api.patch(`/feedback/${feedback.id}`, { title: editTitle.trim(), body: editBody });
+      setEditOpen(false);
+      toast('反馈已更新', 'success');
+      void queryClient.invalidateQueries({ queryKey: ['feedback'] });
+    } catch (editFailure) {
+      setEditError(editFailure instanceof ApiError ? editFailure.message : '保存失败，请稍后重试。');
+    } finally {
+      setEditSaving(false);
+    }
+  }
+
+  async function toggleWatch() {
+    if (!feedback) return;
+    setWatchSaving(true);
+    try {
+      if (feedback.watching) {
+        await api.delete(`/feedback/${feedback.id}/watch`);
+        toast('已取消进展订阅', 'success');
+      } else {
+        await api.post(`/feedback/${feedback.id}/watch`);
+        toast('已订阅进展', 'success');
+      }
+      void queryClient.invalidateQueries({ queryKey: ['feedback', 'detail', feedback.id] });
+    } catch {
+      /* API 层已经提示错误。 */
+    } finally {
+      setWatchSaving(false);
     }
   }
 
@@ -622,6 +702,27 @@ export function FeedbackDetailPage() {
                     转为任务
                   </Button>
                 )}
+                {feedback.canEdit && (
+                  <Button
+                    variant="secondary"
+                    icon={<Icon name="edit" size={15} />}
+                    onClick={() => {
+                      setEditTitle(feedback.title);
+                      setEditBody(feedback.body);
+                      setEditError('');
+                      setEditOpen(true);
+                    }}
+                  >
+                    编辑反馈
+                  </Button>
+                )}
+                <Button
+                  variant="ghost"
+                  loading={watchSaving}
+                  onClick={() => void toggleWatch()}
+                >
+                  {feedback.watching ? '已订阅进展' : '订阅进展'}
+                </Button>
                 {feedback.canDelete && (
                   <Button
                     variant="ghost"
@@ -768,6 +869,41 @@ export function FeedbackDetailPage() {
               <p className="field-hint">正在加载项目成员…</p>
             )}
           </FormField>
+        </form>
+      </Modal>
+
+      <Modal
+        open={editOpen}
+        onClose={() => {
+          if (!editSaving) setEditOpen(false);
+        }}
+        title="编辑反馈"
+        size="md"
+        footer={
+          <>
+            <Button variant="ghost" disabled={editSaving} onClick={() => setEditOpen(false)}>
+              取消
+            </Button>
+            <Button variant="primary" type="submit" form="feedback-edit-form" loading={editSaving}>
+              保存修改
+            </Button>
+          </>
+        }
+      >
+        <form id="feedback-edit-form" className="form-stack" onSubmit={handleEditSubmit} noValidate>
+          {editError && (
+            <div className="form-error-banner" role="alert">
+              <Icon name="alert" size={17} />
+              <span>{editError}</span>
+            </div>
+          )}
+          <FormField label="标题" htmlFor="feedback-edit-title" required>
+            <input id="feedback-edit-title" className="input" value={editTitle} onChange={(event) => setEditTitle(event.target.value)} maxLength={200} disabled={editSaving} />
+          </FormField>
+          <FormField label="正文" htmlFor="feedback-edit-body" required>
+            <textarea id="feedback-edit-body" className="textarea" rows={8} value={editBody} onChange={(event) => setEditBody(event.target.value)} maxLength={20000} disabled={editSaving} />
+          </FormField>
+          <p className="form-note">提交后 24 小时内可编辑，只有提交人本人可以修改内容。</p>
         </form>
       </Modal>
     </div>

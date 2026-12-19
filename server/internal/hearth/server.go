@@ -291,6 +291,7 @@ func (s *Server) routes() {
 	register("GET /api/v1/embed/qr.png", s.handleEmbedQR)
 	register("GET /embed/connect", s.handleEmbedPage)
 	register("POST /mcp", s.handleMCP)
+	register("GET /api/v1/files/{key}/thumb", s.handleThumbnail)
 	register("GET /api/v1/files/{key}", s.handleFile)
 	register("GET /files/{key}", s.handleFile)
 
@@ -311,6 +312,7 @@ func (s *Server) routes() {
 	register("GET /api/v1/admin/settings", s.requireAdmin([]string{"settings:read"}, s.handleAdminGetSettings))
 	register("PATCH /api/v1/admin/settings", s.requireAdmin([]string{"settings:write"}, s.handleAdminUpdateSettings))
 	register("GET /api/v1/admin/stats", s.requireAdmin([]string{"settings:read"}, s.handleAdminStats))
+	register("GET /api/v1/admin/backup", s.requireAdmin([]string{"settings:read"}, s.handleAdminBackup))
 	register("GET /api/v1/admin/audit", s.requireAdmin([]string{"settings:read"}, s.handleAdminAudit))
 	register("GET /api/v1/admin/invites", s.requireAdmin([]string{"settings:read"}, s.handleAdminListInvites))
 	register("POST /api/v1/admin/invites", s.requireAdmin([]string{"settings:write"}, s.handleAdminCreateInvite))
@@ -340,6 +342,9 @@ func (s *Server) routes() {
 	register("POST /api/v1/conversations/{id}/messages", s.requireScope([]string{"chat:write"}, s.handleSendMessage))
 	register("PATCH /api/v1/messages/{id}", s.requireScope([]string{"chat:write"}, s.handleEditMessage))
 	register("DELETE /api/v1/messages/{id}", s.requireScope([]string{"chat:write"}, s.handleDeleteMessage))
+	register("POST /api/v1/messages/{id}/pin", s.requireScope([]string{"chat:write"}, s.handlePinMessage))
+	register("DELETE /api/v1/messages/{id}/pin", s.requireScope([]string{"chat:write"}, s.handleUnpinMessage))
+	register("GET /api/v1/conversations/{id}/pinned", s.requireScope([]string{"chat:read"}, s.handleListPinnedMessages))
 	register("POST /api/v1/conversations/{id}/read", s.requireScope([]string{"chat:write"}, s.handleReadConversation))
 	register("POST /api/v1/conversations/{id}/hide", s.requireScope([]string{"chat:write"}, s.handleHideConversation))
 	register("POST /api/v1/conversations/{id}/unhide", s.requireScope([]string{"chat:write"}, s.handleUnhideConversation))
@@ -358,6 +363,8 @@ func (s *Server) routes() {
 	register("POST /api/v1/groups/{id}/members", s.requireScope([]string{"chat:write"}, s.handleAddGroupMember))
 	register("DELETE /api/v1/groups/{id}/members/{userId}", s.requireScope([]string{"chat:write"}, s.handleRemoveGroupMember))
 	register("PATCH /api/v1/groups/{id}/members/{userId}", s.requireScope([]string{"chat:write"}, s.handleUpdateGroupMember))
+	register("POST /api/v1/groups/{id}/members/{userId}/mute", s.requireScope([]string{"chat:write"}, s.handleMuteGroupMember))
+	register("DELETE /api/v1/groups/{id}/members/{userId}/mute", s.requireScope([]string{"chat:write"}, s.handleUnmuteGroupMember))
 
 	// Attachments.
 	register("POST /api/v1/attachments", s.requireScope([]string{"chat:write"}, s.handleUploadAttachment))
@@ -370,6 +377,8 @@ func (s *Server) routes() {
 	register("POST /api/v1/feedback/{id}/comments", s.requireScope([]string{"feedback:write"}, s.handleCommentFeedback))
 	register("POST /api/v1/feedback/{id}/vote", s.requireScope([]string{"feedback:write"}, s.handleVoteFeedback))
 	register("DELETE /api/v1/feedback/{id}", s.requireScope([]string{"feedback:write"}, s.handleDeleteFeedback))
+	register("POST /api/v1/feedback/{id}/watch", s.requireScope([]string{"feedback:write"}, s.handleWatchFeedback))
+	register("DELETE /api/v1/feedback/{id}/watch", s.requireScope([]string{"feedback:write"}, s.handleUnwatchFeedback))
 	register("POST /api/v1/feedback/{id}/convert", s.requireStaff([]string{"feedback:write", "projects:write"}, s.handleConvertFeedback))
 
 	// Forum, announcements and releases.
@@ -391,6 +400,11 @@ func (s *Server) routes() {
 	register("POST /api/v1/projects/{id}/members", s.requireStaff([]string{"projects:write"}, s.handleAddProjectMember))
 	register("DELETE /api/v1/projects/{id}/members/{userId}", s.requireStaff([]string{"projects:write"}, s.handleRemoveProjectMember))
 	register("GET /api/v1/projects/{id}/tasks", s.requireStaff([]string{"projects:read"}, s.handleListTasks))
+	register("GET /api/v1/projects/{id}/dependencies", s.requireStaff([]string{"projects:read"}, s.handleProjectDependencies))
+	register("GET /api/v1/projects/{id}/docs", s.requireStaff([]string{"projects:read"}, s.handleListProjectDocs))
+	register("POST /api/v1/projects/{id}/docs", s.requireStaff([]string{"projects:write"}, s.handleCreateProjectDoc))
+	register("PATCH /api/v1/projects/{id}/docs/{docId}", s.requireStaff([]string{"projects:write"}, s.handleUpdateProjectDoc))
+	register("DELETE /api/v1/projects/{id}/docs/{docId}", s.requireStaff([]string{"projects:write"}, s.handleDeleteProjectDoc))
 	register("POST /api/v1/projects/{id}/tasks", s.requireStaff([]string{"projects:write"}, s.handleCreateTask))
 	register("PATCH /api/v1/tasks/{id}", s.requireStaff([]string{"projects:write"}, s.handleUpdateTask))
 	register("DELETE /api/v1/tasks/{id}", s.requireStaff([]string{"projects:write"}, s.handleDeleteTask))

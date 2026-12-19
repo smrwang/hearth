@@ -6,15 +6,25 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 )
 
 func (s *Server) groupMemberRole(groupID, userID int64) (string, error) {
 	var role string
-	err := s.db.QueryRow(`SELECT role FROM group_members WHERE group_id = ? AND user_id = ?`, groupID, userID).Scan(&role)
+	err := s.db.QueryRow(`SELECT role FROM group_members WHERE group_id = ? AND user_id = ? AND banned = 0`, groupID, userID).Scan(&role)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
 	return role, err
+}
+
+func (s *Server) groupMemberBanned(groupID, userID int64) (bool, error) {
+	var banned int
+	err := s.db.QueryRow(`SELECT banned FROM group_members WHERE group_id = ? AND user_id = ?`, groupID, userID).Scan(&banned)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return banned != 0, err
 }
 
 // groupForMember returns a group only to one of its members.
@@ -22,12 +32,13 @@ func (s *Server) groupForMember(groupID, viewerID int64) (Group, error) {
 	var g Group
 	var role sql.NullString
 	var discoverable int
+	var allMuted int
 	err := s.db.QueryRow(`SELECT g.id, g.name, g.owner_id, g.announcement, g.conversation_id, g.created_at,
-		g.description, g.avatar, g.discoverable, g.join_policy, gm.role,
-		(SELECT COUNT(*) FROM group_members m WHERE m.group_id = g.id)
-		FROM groups g LEFT JOIN group_members gm ON gm.group_id = g.id AND gm.user_id = ? WHERE g.id = ?`, viewerID, groupID).
+		g.description, g.avatar, g.discoverable, g.join_policy, g.all_muted, g.welcome_message, gm.role,
+		(SELECT COUNT(*) FROM group_members m WHERE m.group_id = g.id AND m.banned = 0)
+		FROM groups g LEFT JOIN group_members gm ON gm.group_id = g.id AND gm.user_id = ? AND gm.banned = 0 WHERE g.id = ?`, viewerID, groupID).
 		Scan(&g.ID, &g.Name, &g.OwnerID, &g.Announcement, &g.ConversationID, &g.CreatedAt,
-			&g.Description, &g.Avatar, &discoverable, &g.JoinPolicy, &role, &g.MemberCount)
+			&g.Description, &g.Avatar, &discoverable, &g.JoinPolicy, &allMuted, &g.WelcomeMessage, &role, &g.MemberCount)
 	if errors.Is(err, sql.ErrNoRows) {
 		return g, notFound("group_not_found", "群组不存在")
 	}
@@ -39,6 +50,7 @@ func (s *Server) groupForMember(groupID, viewerID int64) (Group, error) {
 	}
 	g.Role = role.String
 	g.Discoverable = discoverable != 0
+	g.AllMuted = allMuted != 0
 	g.Joined = true
 	return g, nil
 }
@@ -48,8 +60,8 @@ func (s *Server) groupDetail(groupID, viewerID int64) (GroupDetail, error) {
 	if err != nil {
 		return GroupDetail{}, err
 	}
-	rows, err := s.db.Query(`SELECT u.id, u.username, u.display_name, u.avatar, u.kind, u.role, u.status, COALESCE(u.email, ''), u.bio, u.created_at, gm.role
-		FROM group_members gm JOIN users u ON u.id = gm.user_id WHERE gm.group_id = ?
+	rows, err := s.db.Query(`SELECT u.id, u.username, u.display_name, u.avatar, u.kind, u.role, u.status, COALESCE(u.email, ''), u.bio, u.created_at, gm.role, gm.muted_until
+		FROM group_members gm JOIN users u ON u.id = gm.user_id WHERE gm.group_id = ? AND gm.banned = 0
 		ORDER BY CASE gm.role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END, u.id`, groupID)
 	if err != nil {
 		return GroupDetail{}, err
@@ -59,9 +71,14 @@ func (s *Server) groupDetail(groupID, viewerID int64) (GroupDetail, error) {
 	for rows.Next() {
 		var m GroupMember
 		var u User
-		err := rows.Scan(&u.ID, &u.Username, &u.DisplayName, &u.Avatar, &u.Kind, &u.Role, &u.Status, &u.Email, &u.Bio, &u.CreatedAt, &m.Role)
+		var mutedUntil string
+		err := rows.Scan(&u.ID, &u.Username, &u.DisplayName, &u.Avatar, &u.Kind, &u.Role, &u.Status, &u.Email, &u.Bio, &u.CreatedAt, &m.Role, &mutedUntil)
 		if err != nil {
 			return GroupDetail{}, err
+		}
+		if mutedUntil != "" && parseTime(mutedUntil).After(time.Now()) {
+			v := mutedUntil
+			m.MutedUntil = &v
 		}
 		m.User = u
 		members = append(members, m)
@@ -74,7 +91,7 @@ func (s *Server) groupDetail(groupID, viewerID int64) (GroupDetail, error) {
 
 func (s *Server) handleListGroups(w http.ResponseWriter, r *http.Request) {
 	p := contextPrincipal(r.Context())
-	rows, err := s.db.Query(`SELECT g.id FROM groups g JOIN group_members gm ON gm.group_id = g.id WHERE gm.user_id = ? ORDER BY g.created_at DESC, g.id DESC`, p.User.ID)
+	rows, err := s.db.Query(`SELECT g.id FROM groups g JOIN group_members gm ON gm.group_id = g.id WHERE gm.user_id = ? AND gm.banned = 0 ORDER BY g.created_at DESC, g.id DESC`, p.User.ID)
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -111,16 +128,17 @@ func (s *Server) groupDirectoryEntry(groupID, viewerID int64) (Group, error) {
 	var g Group
 	var discoverable, joined, pending int
 	var role sql.NullString
+	var allMuted int
 	err := s.db.QueryRow(`SELECT g.id, g.name, g.owner_id, g.announcement, g.conversation_id, g.created_at,
-		g.description, g.avatar, g.discoverable, g.join_policy,
-		(SELECT COUNT(*) FROM group_members m WHERE m.group_id = g.id),
+		g.description, g.avatar, g.discoverable, g.join_policy, g.all_muted, g.welcome_message,
+		(SELECT COUNT(*) FROM group_members m WHERE m.group_id = g.id AND m.banned = 0),
 		gm.role,
-		(SELECT COUNT(*) FROM group_members m2 WHERE m2.group_id = g.id AND m2.user_id = ?),
+		(SELECT COUNT(*) FROM group_members m2 WHERE m2.group_id = g.id AND m2.user_id = ? AND m2.banned = 0),
 		(SELECT COUNT(*) FROM group_join_requests r WHERE r.group_id = g.id AND r.user_id = ? AND r.status = 'pending')
-		FROM groups g LEFT JOIN group_members gm ON gm.group_id = g.id AND gm.user_id = ?
+		FROM groups g LEFT JOIN group_members gm ON gm.group_id = g.id AND gm.user_id = ? AND gm.banned = 0
 		WHERE g.id = ? AND g.discoverable = 1`, viewerID, viewerID, viewerID, groupID).
 		Scan(&g.ID, &g.Name, &g.OwnerID, &g.Announcement, &g.ConversationID, &g.CreatedAt,
-			&g.Description, &g.Avatar, &discoverable, &g.JoinPolicy, &g.MemberCount, &role, &joined, &pending)
+			&g.Description, &g.Avatar, &discoverable, &g.JoinPolicy, &allMuted, &g.WelcomeMessage, &g.MemberCount, &role, &joined, &pending)
 	if errors.Is(err, sql.ErrNoRows) {
 		return g, notFound("group_not_found", "群组不存在或未公开")
 	}
@@ -131,6 +149,7 @@ func (s *Server) groupDirectoryEntry(groupID, viewerID int64) (Group, error) {
 		g.Role = role.String
 	}
 	g.Discoverable = discoverable != 0
+	g.AllMuted = allMuted != 0
 	g.Joined = joined > 0
 	g.Pending = pending > 0
 	return g, nil
@@ -150,7 +169,7 @@ func (s *Server) handleDiscoverGroups(w http.ResponseWriter, r *http.Request) {
 		query += ` AND (g.name LIKE ? ESCAPE '\' OR g.description LIKE ? ESCAPE '\')`
 		args = append(args, pat, pat)
 	}
-	query += ` ORDER BY (SELECT COUNT(*) FROM group_members m WHERE m.group_id = g.id) DESC, g.id DESC LIMIT 100`
+	query += ` ORDER BY (SELECT COUNT(*) FROM group_members m WHERE m.group_id = g.id AND m.banned = 0) DESC, g.id DESC LIMIT 100`
 	rows, err := s.db.Query(query, args...)
 	if err != nil {
 		s.fail(w, r, err)
@@ -212,6 +231,15 @@ func (s *Server) handleJoinGroup(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"status": "joined", "joined": true, "conversationId": convID})
 		return
 	}
+	banned, err := s.groupMemberBanned(groupID, p.User.ID)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if banned {
+		s.fail(w, r, forbidden("group_banned", "你已被禁止加入该群"))
+		return
+	}
 	if policy == "closed" {
 		s.fail(w, r, forbidden("group_join_closed", "该群仅限邀请，不能直接加入"))
 		return
@@ -240,6 +268,7 @@ func (s *Server) handleJoinGroup(w http.ResponseWriter, r *http.Request) {
 		if ids, err := s.conversationParticipantIDs(convID); err == nil && s.hub != nil {
 			s.hub.broadcastToUsers(ids, "group.updated", map[string]any{"groupId": groupID})
 		}
+		s.sendWelcomeMessage(groupID, convID)
 		writeJSON(w, http.StatusOK, map[string]any{"status": "joined", "joined": true, "conversationId": convID})
 		return
 	}
@@ -362,6 +391,17 @@ func (s *Server) resolveGroupJoinRequest(w http.ResponseWriter, r *http.Request,
 		s.fail(w, r, conflict("join_request_resolved", "该入群申请已处理"))
 		return
 	}
+	if approve {
+		banned, err := s.groupMemberBanned(groupID, userID)
+		if err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		if banned {
+			s.fail(w, r, forbidden("group_banned", "该用户已被禁止加入此群"))
+			return
+		}
+	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		s.fail(w, r, err)
@@ -393,6 +433,8 @@ func (s *Server) resolveGroupJoinRequest(w http.ResponseWriter, r *http.Request,
 	}
 	if approve {
 		s.broadcastConversationCreated(s.baseURL(r), convID, []int64{userID})
+		s.broadcastGroupMemberUpdated(groupID, userID, "")
+		s.sendWelcomeMessage(groupID, convID)
 		if _, err := s.notifyUser(userID, "group_join", "入群申请已通过", "你已加入群聊「"+name+"」", &p.User.ID, "/chat?c="+strconv.FormatInt(convID, 10)); err != nil {
 			s.logger.Printf("group join notification failed: %v", err)
 		}
@@ -411,6 +453,144 @@ func (s *Server) handleApproveGroupJoinRequest(w http.ResponseWriter, r *http.Re
 
 func (s *Server) handleRejectGroupJoinRequest(w http.ResponseWriter, r *http.Request) {
 	s.resolveGroupJoinRequest(w, r, false)
+}
+
+func (s *Server) sendWelcomeMessage(groupID, convID int64) {
+	var welcome string
+	if err := s.db.QueryRow(`SELECT welcome_message FROM groups WHERE id = ?`, groupID).Scan(&welcome); err != nil {
+		return
+	}
+	if strings.TrimSpace(welcome) == "" {
+		return
+	}
+	if err := s.sendSystemMessage(convID, welcome); err != nil {
+		s.logger.Printf("group welcome message failed: %v", err)
+	}
+}
+
+func (s *Server) broadcastGroupMemberUpdated(groupID, userID int64, mutedUntil string) {
+	if s.hub == nil {
+		return
+	}
+	var convID int64
+	if err := s.db.QueryRow(`SELECT conversation_id FROM groups WHERE id = ?`, groupID).Scan(&convID); err != nil {
+		return
+	}
+	ids, err := s.conversationParticipantIDs(convID)
+	if err != nil {
+		return
+	}
+	s.hub.broadcastToUsers(ids, "member.updated", map[string]any{"groupId": groupID, "userId": userID, "mutedUntil": mutedUntil})
+}
+
+func (s *Server) canMuteGroupMember(callerRole, targetRole string) bool {
+	if callerRole != "owner" && callerRole != "admin" {
+		return false
+	}
+	if targetRole == "owner" {
+		return false
+	}
+	if callerRole == "admin" && targetRole == "admin" {
+		return false
+	}
+	return true
+}
+
+func (s *Server) handleMuteGroupMember(w http.ResponseWriter, r *http.Request) {
+	p := contextPrincipal(r.Context())
+	groupID, err := pathID(r, "id")
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	targetID, err := pathID(r, "userId")
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	callerRole, err := s.groupMemberRole(groupID, p.User.ID)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	targetRole, err := s.groupMemberRole(groupID, targetID)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if callerRole == "" {
+		s.fail(w, r, forbidden("not_a_member", "你不是该群成员"))
+		return
+	}
+	if targetRole == "" {
+		s.fail(w, r, notFound("member_not_found", "群成员不存在"))
+		return
+	}
+	if !s.canMuteGroupMember(callerRole, targetRole) || targetID == p.User.ID {
+		s.fail(w, r, forbidden("forbidden", "不能禁言该成员"))
+		return
+	}
+	var req struct {
+		Minutes int `json:"minutes"`
+	}
+	if err := decodeJSONBody(w, r, &req); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if req.Minutes < 1 || req.Minutes > 525600 {
+		s.fail(w, r, badRequest("invalid_duration", "禁言时长需为 1-525600 分钟"))
+		return
+	}
+	until := time.Now().UTC().Add(time.Duration(req.Minutes) * time.Minute).Format(time.RFC3339Nano)
+	res, err := s.db.Exec(`UPDATE group_members SET muted_until = ? WHERE group_id = ? AND user_id = ? AND banned = 0`, until, groupID, targetID)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		s.fail(w, r, notFound("member_not_found", "群成员不存在"))
+		return
+	}
+	s.broadcastGroupMemberUpdated(groupID, targetID, until)
+	writeJSON(w, http.StatusOK, map[string]any{"userId": targetID, "mutedUntil": until})
+}
+
+func (s *Server) handleUnmuteGroupMember(w http.ResponseWriter, r *http.Request) {
+	p := contextPrincipal(r.Context())
+	groupID, err := pathID(r, "id")
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	targetID, err := pathID(r, "userId")
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	callerRole, err := s.groupMemberRole(groupID, p.User.ID)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	targetRole, err := s.groupMemberRole(groupID, targetID)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if callerRole != "owner" && callerRole != "admin" {
+		s.fail(w, r, forbidden("forbidden", "只有群主或管理员可以解除禁言"))
+		return
+	}
+	if targetRole == "" {
+		s.fail(w, r, notFound("member_not_found", "群成员不存在"))
+		return
+	}
+	if _, err := s.db.Exec(`UPDATE group_members SET muted_until = '' WHERE group_id = ? AND user_id = ?`, groupID, targetID); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	s.broadcastGroupMemberUpdated(groupID, targetID, "")
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) handleCreateGroup(w http.ResponseWriter, r *http.Request) {
@@ -508,12 +688,14 @@ func (s *Server) handleUpdateGroup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Name         *string `json:"name"`
-		Announcement *string `json:"announcement"`
-		Description  *string `json:"description"`
-		Avatar       *string `json:"avatar"`
-		Discoverable *bool   `json:"discoverable"`
-		JoinPolicy   *string `json:"joinPolicy"`
+		Name           *string `json:"name"`
+		Announcement   *string `json:"announcement"`
+		Description    *string `json:"description"`
+		Avatar         *string `json:"avatar"`
+		Discoverable   *bool   `json:"discoverable"`
+		JoinPolicy     *string `json:"joinPolicy"`
+		AllMuted       *bool   `json:"allMuted"`
+		WelcomeMessage *string `json:"welcomeMessage"`
 	}
 	if err := decodeJSONBody(w, r, &req); err != nil {
 		s.fail(w, r, err)
@@ -587,6 +769,22 @@ func (s *Server) handleUpdateGroup(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if _, err := tx.Exec(`UPDATE groups SET join_policy = ? WHERE id = ?`, *req.JoinPolicy, groupID); err != nil {
+			s.fail(w, r, err)
+			return
+		}
+	}
+	if req.AllMuted != nil {
+		if _, err := tx.Exec(`UPDATE groups SET all_muted = ? WHERE id = ?`, boolInt(*req.AllMuted), groupID); err != nil {
+			s.fail(w, r, err)
+			return
+		}
+	}
+	if req.WelcomeMessage != nil {
+		if len([]rune(*req.WelcomeMessage)) > 2000 {
+			s.fail(w, r, badRequest("invalid_welcome_message", "入群欢迎语过长"))
+			return
+		}
+		if _, err := tx.Exec(`UPDATE groups SET welcome_message = ? WHERE id = ?`, strings.TrimSpace(*req.WelcomeMessage), groupID); err != nil {
 			s.fail(w, r, err)
 			return
 		}
@@ -712,12 +910,16 @@ func (s *Server) handleAddGroupMember(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	var existing int
-	if err := s.db.QueryRow(`SELECT COUNT(*) FROM group_members WHERE group_id = ? AND user_id = ?`, groupID, req.UserID).Scan(&existing); err != nil {
+	var existing, banned int
+	if err := s.db.QueryRow(`SELECT COUNT(*), COALESCE(MAX(banned), 0) FROM group_members WHERE group_id = ? AND user_id = ?`, groupID, req.UserID).Scan(&existing, &banned); err != nil {
 		s.fail(w, r, err)
 		return
 	}
 	if existing > 0 {
+		if banned != 0 {
+			s.fail(w, r, forbidden("group_banned", "该用户已被禁止加入此群"))
+			return
+		}
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
@@ -745,6 +947,8 @@ func (s *Server) handleAddGroupMember(w http.ResponseWriter, r *http.Request) {
 	if ids, err := s.conversationParticipantIDs(convID); err == nil && s.hub != nil {
 		s.hub.broadcastToUsers(ids, "group.updated", map[string]any{"groupId": groupID})
 	}
+	s.broadcastGroupMemberUpdated(groupID, req.UserID, "")
+	s.sendWelcomeMessage(groupID, convID)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -786,6 +990,16 @@ func (s *Server) handleRemoveGroupMember(w http.ResponseWriter, r *http.Request)
 		s.fail(w, r, forbidden("forbidden", "只有群主或管理员可以移除成员"))
 		return
 	}
+	var banReq struct {
+		Ban bool `json:"ban"`
+	}
+	if err := decodeOptionalJSON(w, r, &banReq); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if r.URL.Query().Get("ban") == "1" {
+		banReq.Ban = true
+	}
 	var convID int64
 	if err := s.db.QueryRow(`SELECT conversation_id FROM groups WHERE id = ?`, groupID).Scan(&convID); err != nil {
 		s.fail(w, r, err)
@@ -797,11 +1011,20 @@ func (s *Server) handleRemoveGroupMember(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	defer tx.Rollback()
-	if _, err := tx.Exec(`DELETE FROM group_members WHERE group_id = ? AND user_id = ?`, groupID, targetID); err != nil {
+	if banReq.Ban && p.User.ID != targetID {
+		if _, err := tx.Exec(`UPDATE group_members SET banned = 1, role = 'member', muted_until = '' WHERE group_id = ? AND user_id = ?`, groupID, targetID); err != nil {
+			s.fail(w, r, err)
+			return
+		}
+	} else if _, err := tx.Exec(`DELETE FROM group_members WHERE group_id = ? AND user_id = ?`, groupID, targetID); err != nil {
 		s.fail(w, r, err)
 		return
 	}
 	if _, err := tx.Exec(`DELETE FROM conversation_members WHERE conversation_id = ? AND user_id = ?`, convID, targetID); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if _, err := tx.Exec(`DELETE FROM group_join_requests WHERE group_id = ? AND user_id = ?`, groupID, targetID); err != nil {
 		s.fail(w, r, err)
 		return
 	}
@@ -811,6 +1034,9 @@ func (s *Server) handleRemoveGroupMember(w http.ResponseWriter, r *http.Request)
 	}
 	if ids, err := s.conversationParticipantIDs(convID); err == nil && s.hub != nil {
 		s.hub.broadcastToUsers(ids, "group.updated", map[string]any{"groupId": groupID})
+	}
+	if banReq.Ban {
+		s.broadcastGroupMemberUpdated(groupID, targetID, "")
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

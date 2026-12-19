@@ -71,6 +71,7 @@ interface MessageItemProps {
   onReply: (message: Message) => void;
   onEdit: (message: Message) => void;
   onDelete: (message: Message) => void;
+  onPin: (message: Message) => void;
   onImage: (attachment: Attachment) => void;
 }
 
@@ -84,6 +85,7 @@ function MessageItem({
   onReply,
   onEdit,
   onDelete,
+  onPin,
   onImage,
 }: MessageItemProps) {
   const deleted = Boolean(message.deletedAt);
@@ -117,6 +119,7 @@ function MessageItem({
 
   return (
     <div
+      id={`message-${message.id}`}
       className={cx(
         'message-row',
         isOwn && 'is-own',
@@ -169,7 +172,7 @@ function MessageItem({
                       onClick={() => onImage(attachment)}
                       aria-label={`预览图片 ${attachment.name}`}
                     >
-                      <img src={attachment.url} alt={attachment.name} loading="lazy" />
+                      <img src={attachment.thumb || attachment.url} alt={attachment.name} loading="lazy" />
                     </button>
                     <a
                       className="message-image-download"
@@ -244,6 +247,17 @@ function MessageItem({
                   <Icon name="edit" size={14} />
                 </button>
               )}
+              {isGroup && canModerate && (
+                <button
+                  type="button"
+                  className={cx('msg-action', message.pinned && 'is-pinned')}
+                  onClick={() => onPin(message)}
+                  title={message.pinned ? '取消精华' : '设为精华'}
+                  aria-label={message.pinned ? '取消精华' : '设为精华'}
+                >
+                  <Icon name="pin" size={14} />
+                </button>
+              )}
               {(isOwn || canModerate) && (
                 <button
                   type="button"
@@ -279,6 +293,9 @@ export function ChatPage() {
   const [dmOpen, setDmOpen] = useState(false);
   const [groupCreateOpen, setGroupCreateOpen] = useState(false);
   const [groupPanelOpen, setGroupPanelOpen] = useState(false);
+  const [openGroupPanelAfterCreate, setOpenGroupPanelAfterCreate] = useState(false);
+  const [pinnedExpanded, setPinnedExpanded] = useState(false);
+  const [announcementDismissed, setAnnouncementDismissed] = useState(false);
   const [lightbox, setLightbox] = useState<Attachment | null>(null);
   const [composerContent, setComposerContent] = useState('');
   const [replyTo, setReplyTo] = useState<Message | null>(null);
@@ -321,7 +338,6 @@ export function ChatPage() {
     queryKey: ['conversations'],
     queryFn: () => api.get<ListResponse<Conversation>>('/conversations', { silent: true }),
     staleTime: 15 * 1000,
-    refetchInterval: socketStatus === 'open' ? 30 * 1000 : 12 * 1000,
     refetchOnWindowFocus: true,
   });
 
@@ -371,6 +387,63 @@ export function ChatPage() {
     currentUser.role === 'admin' ||
     detail?.group?.role === 'owner' ||
     detail?.group?.role === 'admin';
+
+  const pinnedQuery = useQuery<ListResponse<Message>>({
+    queryKey: ['pinned', activeId],
+    queryFn: () => api.get<ListResponse<Message>>(`/conversations/${activeId}/pinned`, { silent: true }),
+    enabled: activeId !== null && isGroup,
+    staleTime: 10 * 1000,
+  });
+  const pinnedMessages = pinnedQuery.data?.items || [];
+  const groupAnnouncement = detail?.group?.announcement?.trim() || '';
+
+  useEffect(() => {
+    if (!isGroup || !groupId || !groupAnnouncement) {
+      setAnnouncementDismissed(false);
+      return;
+    }
+    const key = `hearth:group-announcement:${currentUser.id}:${groupId}:${groupAnnouncement}`;
+    setAnnouncementDismissed(window.localStorage.getItem(key) === '1');
+  }, [isGroup, groupId, groupAnnouncement, currentUser.id]);
+
+  useEffect(() => {
+    if (openGroupPanelAfterCreate && groupId) {
+      setGroupPanelOpen(true);
+      setOpenGroupPanelAfterCreate(false);
+    }
+  }, [openGroupPanelAfterCreate, groupId]);
+
+  async function togglePin(message: Message) {
+    try {
+      if (message.pinned) {
+        await api.delete(`/messages/${message.id}/pin`);
+        toast('已取消精华', 'success');
+      } else {
+        await api.post(`/messages/${message.id}/pin`);
+        toast('已设为精华', 'success');
+      }
+      void queryClient.invalidateQueries({ queryKey: ['pinned', activeId] });
+      void queryClient.invalidateQueries({ queryKey: ['messages', activeId] });
+    } catch (pinError) {
+      toast(pinError instanceof ApiError ? pinError.message : '精华消息更新失败，请稍后重试。', 'error');
+    }
+  }
+
+  function jumpToMessage(id: number) {
+    const el = document.getElementById(`message-${id}`);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    } else {
+      toast('该消息不在当前窗口中，请向上加载更早消息。');
+    }
+  }
+
+  function dismissGroupAnnouncement() {
+    if (!groupId || !groupAnnouncement) return;
+    const key = `hearth:group-announcement:${currentUser.id}:${groupId}:${groupAnnouncement}`;
+    window.localStorage.setItem(key, '1');
+    setAnnouncementDismissed(true);
+  }
 
   const mentionCandidates = useMemo(() => {
     if (mentionQuery === null || !isGroup || !detail) return [];
@@ -981,6 +1054,20 @@ export function ChatPage() {
                   ? '在左侧选择会话，或发起新的私聊与群聊。'
                   : '正在读取会话信息，请稍候。'
               }
+              action={
+                activeId === null ? (
+                  <div className="chat-empty-actions">
+                    <Button variant="primary" size="sm" icon={<Icon name="message" size={15} />} onClick={() => setDmOpen(true)}>
+                      发起私聊
+                    </Button>
+                    {isStaff && (
+                      <Button variant="secondary" size="sm" icon={<Icon name="users" size={15} />} onClick={() => setGroupCreateOpen(true)}>
+                        创建群聊
+                      </Button>
+                    )}
+                  </div>
+                ) : undefined
+              }
             />
           </div>
         ) : !conversation ? (
@@ -1043,10 +1130,43 @@ export function ChatPage() {
                     className="chat-group-info-btn"
                   >
                     <Icon name="users" size={19} />
+                    <span className="chat-group-settings-label">群设置</span>
                   </IconButton>
                 )}
               </div>
             </header>
+
+            {isGroup && groupAnnouncement && !announcementDismissed && (
+              <div className="announcement-banner group-announcement-banner" role="region" aria-label="群公告">
+                <div className="announcement-banner-content">
+                  <Icon name="bell" size={15} />
+                  <strong>群公告</strong>
+                  <span className="announcement-banner-body">{groupAnnouncement}</span>
+                </div>
+                <button type="button" className="announcement-banner-close" aria-label="关闭群公告横幅" onClick={dismissGroupAnnouncement}>
+                  <Icon name="close" size={14} />
+                </button>
+              </div>
+            )}
+
+            {isGroup && pinnedMessages.length > 0 && (
+              <div className="pinned-messages-bar" role="region" aria-label="精华消息">
+                <div className="pinned-messages-head">
+                  <span><Icon name="pin" size={14} /> 精华消息 <span className="count-chip">{pinnedMessages.length}</span></span>
+                  <button type="button" className="pinned-messages-toggle" onClick={() => setPinnedExpanded((value) => !value)}>
+                    {pinnedExpanded ? '收起' : '展开'}
+                  </button>
+                </div>
+                <div className="pinned-messages-list">
+                  {(pinnedExpanded ? pinnedMessages : pinnedMessages.slice(0, 1)).map((pinned) => (
+                    <button type="button" className="pinned-message-item" key={pinned.id} onClick={() => jumpToMessage(pinned.id)}>
+                      <strong>{pinned.sender.displayName || pinned.sender.username}</strong>
+                      <span>{pinned.content || '[附件]'}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
 
             <div
               className="message-list"
@@ -1247,7 +1367,11 @@ export function ChatPage() {
       </section>
 
       <DmModal open={dmOpen} onClose={() => setDmOpen(false)} />
-      <GroupCreateModal open={groupCreateOpen} onClose={() => setGroupCreateOpen(false)} />
+      <GroupCreateModal
+        open={groupCreateOpen}
+        onClose={() => setGroupCreateOpen(false)}
+        onCreated={() => setOpenGroupPanelAfterCreate(true)}
+      />
       {groupId && (
         <GroupPanel
           open={groupPanelOpen}
@@ -1291,6 +1415,7 @@ export function ChatPage() {
                 onReply={handleReply}
                 onEdit={handleEdit}
                 onDelete={(target) => void handleDelete(target)}
+                onPin={(target) => void togglePin(target)}
                 onImage={setLightbox}
               />
             </Fragment>

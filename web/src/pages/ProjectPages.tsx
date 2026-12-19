@@ -5,6 +5,7 @@ import type {
   Group,
   ListResponse,
   Project,
+  ProjectDependencies,
   ProjectDetail,
   ProjectGroupLink,
   ProjectMember,
@@ -37,6 +38,7 @@ import { Icon } from '../components/Icon';
 import { Modal } from '../components/Modal';
 import { EmptyState, ErrorState, LoadingState } from '../components/States';
 import { UserSearch } from '../components/UserSearch';
+import { ProjectDocsView, ProjectTaskFlowView, ProjectTaskListView } from './ProjectExtras';
 
 interface CreateProjectModalProps {
   open: boolean;
@@ -235,6 +237,7 @@ interface TaskModalProps {
   projectId: number;
   detail: ProjectDetail;
   task: Task | null;
+  tasks: Task[];
   canEdit: boolean;
 }
 
@@ -245,7 +248,7 @@ const TASK_EVENTS = [
   { value: 'task.updated', label: '更新任务' },
 ];
 
-function TaskModal({ open, onClose, projectId, detail, task, canEdit }: TaskModalProps) {
+function TaskModal({ open, onClose, projectId, detail, task, tasks, canEdit }: TaskModalProps) {
   const queryClient = useQueryClient();
   const confirm = useConfirm();
   const [title, setTitle] = useState('');
@@ -255,6 +258,8 @@ function TaskModal({ open, onClose, projectId, detail, task, canEdit }: TaskModa
   const [priority, setPriority] = useState<TaskPriority>('medium');
   const [assigneeId, setAssigneeId] = useState('');
   const [dueDate, setDueDate] = useState('');
+  const [externalUrl, setExternalUrl] = useState('');
+  const [dependsOnIds, setDependsOnIds] = useState<number[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
@@ -269,6 +274,8 @@ function TaskModal({ open, onClose, projectId, detail, task, canEdit }: TaskModa
       setPriority((task.priority as TaskPriority) || 'medium');
       setAssigneeId(task.assignee ? String(task.assignee.id) : '');
       setDueDate(toDateInputValue(task.dueDate));
+      setExternalUrl(task.externalUrl || '');
+      setDependsOnIds(task.dependsOn || []);
     } else {
       setTitle('');
       setDescription('');
@@ -277,6 +284,8 @@ function TaskModal({ open, onClose, projectId, detail, task, canEdit }: TaskModa
       setPriority('medium');
       setAssigneeId('');
       setDueDate('');
+      setExternalUrl('');
+      setDependsOnIds([]);
     }
     // 只在打开或切换到另一条任务时重置表单，避免后台刷新覆盖正在编辑的内容。
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -309,6 +318,8 @@ function TaskModal({ open, onClose, projectId, detail, task, canEdit }: TaskModa
       priority,
       assigneeId: assigneeId ? Number(assigneeId) : null,
       dueDate: dueDate ? dateInputToRfc3339(dueDate) ?? null : null,
+      externalUrl: externalUrl.trim(),
+      dependsOnIds,
     };
     try {
       if (task) {
@@ -490,6 +501,39 @@ function TaskModal({ open, onClose, projectId, detail, task, canEdit }: TaskModa
             {detail.members.map((member) => (
               <option value={member.user.id} key={member.user.id}>
                 {member.user.displayName || member.user.username}（@{member.user.username}）
+              </option>
+            ))}
+          </select>
+        </FormField>
+        <FormField label="外部链接" htmlFor="task-external-url" hint="PR、Issue、设计稿等 http(s) 地址，详情页可直接打开。">
+          <input
+            id="task-external-url"
+            className="input"
+            type="url"
+            value={externalUrl}
+            onChange={(event) => setExternalUrl(event.target.value)}
+            placeholder="https://…"
+            disabled={!canEdit || saving}
+          />
+        </FormField>
+        {task?.externalUrl && (
+          <p className="form-note">
+            <a href={task.externalUrl} target="_blank" rel="noopener noreferrer">打开外部链接</a>
+          </p>
+        )}
+        <FormField label="被阻塞于" htmlFor="task-depends-on" hint="只能选择同一项目中的其他任务；按住 Ctrl/Command 多选。">
+          <select
+            id="task-depends-on"
+            className="select task-dependency-select"
+            multiple
+            size={Math.min(6, Math.max(2, tasks.length - 1 || 1))}
+            value={dependsOnIds.map(String)}
+            onChange={(event) => setDependsOnIds(Array.from(event.target.selectedOptions, (option) => Number(option.value)))}
+            disabled={!canEdit || saving}
+          >
+            {tasks.filter((candidate) => candidate.id !== task?.id).map((candidate) => (
+              <option key={candidate.id} value={candidate.id}>
+                {candidate.key} · {candidate.title}（{statusLabel(candidate.status, detail.statuses)}）
               </option>
             ))}
           </select>
@@ -866,7 +910,7 @@ export function ProjectDetailPage() {
   const { user } = useAuth();
   const confirm = useConfirm();
   const [searchParams, setSearchParams] = useSearchParams();
-  const [view, setView] = useState<'board' | 'members' | 'groups' | 'settings'>('board');
+  const [view, setView] = useState<'list' | 'board' | 'flow' | 'members' | 'groups' | 'docs' | 'settings'>('board');
   const [taskOpen, setTaskOpen] = useState(false);
   const [activeTask, setActiveTask] = useState<Task | null>(null);
   const [memberModalOpen, setMemberModalOpen] = useState(false);
@@ -888,6 +932,13 @@ export function ProjectDetailPage() {
     queryKey: ['project', 'tasks', projectId],
     queryFn: () => api.get<ListResponse<Task>>(`/projects/${projectId}/tasks`, { silent: true }),
     enabled: validId,
+    staleTime: 5 * 1000,
+  });
+
+  const dependenciesQuery = useQuery<ProjectDependencies>({
+    queryKey: ['project', 'dependencies', projectId],
+    queryFn: () => api.get<ProjectDependencies>(`/projects/${projectId}/dependencies`, { silent: true }),
+    enabled: validId && view === 'flow',
     staleTime: 5 * 1000,
   });
 
@@ -1088,12 +1139,20 @@ export function ProjectDetailPage() {
           <strong>{detail.members.length}</strong>
         </div>
         <div className="stat-card">
-          <span className="stat-label">待完成任务</span>
-          <strong>{project.openTasks}</strong>
+          <span className="stat-label">任务总数</span>
+          <strong>{project.totalTasks ?? tasks.length}</strong>
         </div>
         <div className="stat-card">
-          <span className="stat-label">已完成任务</span>
+          <span className="stat-label">已完成</span>
           <strong>{project.doneTasks}</strong>
+        </div>
+        <div className="stat-card">
+          <span className="stat-label">进行中</span>
+          <strong>{project.inProgressTasks ?? 0}</strong>
+        </div>
+        <div className="stat-card">
+          <span className="stat-label">逾期数</span>
+          <strong>{project.overdueTasks ?? 0}</strong>
         </div>
         <div className="stat-card">
           <span className="stat-label">已绑定群聊</span>
@@ -1106,13 +1165,36 @@ export function ProjectDetailPage() {
           value={view}
           onChange={setView}
           options={[
-            { value: 'board', label: '任务看板' },
+            { value: 'list', label: '列表' },
+            { value: 'board', label: '看板' },
+            { value: 'flow', label: '流程图' },
+            { value: 'docs', label: '文档' },
             { value: 'members', label: '成员', count: detail.members.length },
             { value: 'groups', label: '群绑定', count: detail.groupLinks.length },
             ...(canManage ? [{ value: 'settings' as const, label: '项目设置' }] : []),
           ]}
         />
       </div>
+
+      {view === 'list' && (
+        <ProjectTaskListView tasks={tasks} statuses={detail.statuses} onOpen={openTask} />
+      )}
+
+      {view === 'flow' && (
+        dependenciesQuery.isLoading ? (
+          <LoadingState label="正在加载依赖关系…" />
+        ) : dependenciesQuery.isError ? (
+          <ErrorState error={dependenciesQuery.error} onRetry={() => void dependenciesQuery.refetch()} />
+        ) : (
+          <ProjectTaskFlowView
+            tasks={dependenciesQuery.data?.tasks || []}
+            edges={dependenciesQuery.data?.edges || []}
+            statuses={detail.statuses}
+          />
+        )
+      )}
+
+      {view === 'docs' && <ProjectDocsView projectId={projectId} canEdit={canEditTasks} />}
 
       {view === 'board' && (
         <section className="project-board-section">
@@ -1361,6 +1443,7 @@ export function ProjectDetailPage() {
         projectId={projectId}
         detail={detail}
         task={activeTask}
+        tasks={tasks}
         canEdit={canEditTasks}
       />
       <AddMemberModal

@@ -372,3 +372,104 @@ func TestInviteFastRegistration(t *testing.T) {
 		"username": "no-invite-user", "displayName": "No Invite", "password": "no-pass-123",
 	}, "", http.StatusForbidden)
 }
+
+func TestGroupMuteWelcomeAndBlacklist(t *testing.T) {
+	api := newTestAPI(t)
+	adminTok := api.token(api.admin)
+	memberID, memberTok := api.register("mute-member", "mute-pass-123")
+	group := api.expect("POST", "/api/v1/groups", map[string]any{"name": "Mute Group"}, adminTok, http.StatusCreated)
+	groupID := idOf(group["id"])
+	convID := idOf(group["conversationId"])
+	api.expect("POST", fmt.Sprintf("/api/v1/groups/%d/members", groupID), map[string]any{"userId": memberID}, adminTok, http.StatusNoContent)
+
+	api.expect("PATCH", fmt.Sprintf("/api/v1/groups/%d", groupID), map[string]any{"allMuted": true}, adminTok, http.StatusOK)
+	api.expect("POST", fmt.Sprintf("/api/v1/conversations/%d/messages", convID), map[string]any{"content": "muted"}, memberTok, http.StatusForbidden)
+	api.expect("POST", fmt.Sprintf("/api/v1/conversations/%d/messages", convID), map[string]any{"content": "owner speaks"}, adminTok, http.StatusCreated)
+	api.expect("PATCH", fmt.Sprintf("/api/v1/groups/%d", groupID), map[string]any{"allMuted": false}, adminTok, http.StatusOK)
+
+	api.expect("POST", fmt.Sprintf("/api/v1/groups/%d/members/%d/mute", groupID, memberID), map[string]any{"minutes": 10}, adminTok, http.StatusOK)
+	api.expect("POST", fmt.Sprintf("/api/v1/conversations/%d/messages", convID), map[string]any{"content": "still muted"}, memberTok, http.StatusForbidden)
+	// Simulate expiry without waiting ten minutes.
+	if _, err := api.srv.db.Exec(`UPDATE group_members SET muted_until = ? WHERE group_id = ? AND user_id = ?`, "2000-01-01T00:00:00Z", groupID, memberID); err != nil {
+		t.Fatalf("expire mute: %v", err)
+	}
+	api.expect("POST", fmt.Sprintf("/api/v1/conversations/%d/messages", convID), map[string]any{"content": "expired mute"}, memberTok, http.StatusCreated)
+
+	api.expect("DELETE", fmt.Sprintf("/api/v1/groups/%d/members/%d?ban=1", groupID, memberID), nil, adminTok, http.StatusNoContent)
+	api.expect("POST", fmt.Sprintf("/api/v1/groups/%d/join", groupID), nil, memberTok, http.StatusForbidden)
+	api.expect("POST", fmt.Sprintf("/api/v1/groups/%d/members", groupID), map[string]any{"userId": memberID}, adminTok, http.StatusForbidden)
+}
+
+func TestTaskDependencyCycle(t *testing.T) {
+	api := newTestAPI(t)
+	adminTok := api.token(api.admin)
+	project := api.expect("POST", "/api/v1/projects", map[string]any{"key": "FLOW", "name": "Flow Project"}, adminTok, http.StatusCreated)
+	projectID := idOf(project["id"])
+	createTask := func(title string) int64 {
+		task := api.expect("POST", fmt.Sprintf("/api/v1/projects/%d/tasks", projectID), map[string]any{"title": title}, adminTok, http.StatusCreated)
+		return idOf(task["id"])
+	}
+	a, b, c := createTask("A"), createTask("B"), createTask("C")
+	api.expect("PATCH", fmt.Sprintf("/api/v1/tasks/%d", a), map[string]any{"dependsOnIds": []int64{b}}, adminTok, http.StatusOK)
+	api.expect("PATCH", fmt.Sprintf("/api/v1/tasks/%d", b), map[string]any{"dependsOnIds": []int64{c}}, adminTok, http.StatusOK)
+	api.expect("PATCH", fmt.Sprintf("/api/v1/tasks/%d", c), map[string]any{"dependsOnIds": []int64{a}}, adminTok, http.StatusBadRequest)
+	deps := api.expect("GET", fmt.Sprintf("/api/v1/projects/%d/dependencies", projectID), nil, adminTok, http.StatusOK)
+	if edges, _ := deps["edges"].([]any); len(edges) != 2 {
+		t.Fatalf("dependencies edges = %v", deps["edges"])
+	}
+	api.expect("PATCH", fmt.Sprintf("/api/v1/tasks/%d", c), map[string]any{"dependsOnIds": []int64{}}, adminTok, http.StatusOK)
+}
+
+func TestFeedbackEditAndWatch(t *testing.T) {
+	api := newTestAPI(t)
+	adminTok := api.token(api.admin)
+	authorID, authorTok := api.register("fb-author", "fb-pass-123")
+	_, otherTok := api.register("fb-other", "fb-pass-123")
+	_ = authorID
+	fb := api.expect("POST", "/api/v1/feedback", map[string]any{"type": "bug", "title": "editable feedback", "body": "original body"}, authorTok, http.StatusCreated)
+	fbID := idOf(fb["id"])
+	api.expect("PATCH", fmt.Sprintf("/api/v1/feedback/%d", fbID), map[string]any{"title": "edited title"}, authorTok, http.StatusOK)
+	api.expect("PATCH", fmt.Sprintf("/api/v1/feedback/%d", fbID), map[string]any{"title": "hijack"}, otherTok, http.StatusForbidden)
+	api.expect("PATCH", fmt.Sprintf("/api/v1/feedback/%d", fbID), map[string]any{"body": "edited body"}, authorTok, http.StatusOK)
+
+	api.expect("POST", fmt.Sprintf("/api/v1/feedback/%d/comments", fbID), map[string]any{"body": "progress note"}, otherTok, http.StatusCreated)
+	notifications := api.expect("GET", "/api/v1/notifications?limit=50", nil, authorTok, http.StatusOK)
+	found := false
+	for _, raw := range notifications["items"].([]any) {
+		item, _ := raw.(map[string]any)
+		if str(item["type"]) == "feedback_comment" && str(item["title"]) == "反馈有新评论" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("watcher comment notification missing: %v", notifications)
+	}
+	_ = adminTok
+}
+
+func TestAdminBackupPermissionAndFile(t *testing.T) {
+	api := newTestAPI(t)
+	adminTok := api.token(api.admin)
+	_, userTok := api.register("backup-user", "backup-pass-123")
+	api.expect("GET", "/api/v1/admin/backup", nil, userTok, http.StatusForbidden)
+	req, err := http.NewRequest("GET", api.base+"/api/v1/admin/backup", nil)
+	if err != nil {
+		t.Fatalf("backup request: %v", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+adminTok)
+	resp, err := api.http.Do(req)
+	if err != nil {
+		t.Fatalf("backup request: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("backup status = %d", resp.StatusCode)
+	}
+	head := make([]byte, 16)
+	if _, err := resp.Body.Read(head); err != nil {
+		t.Fatalf("backup body read: %v", err)
+	}
+	if string(head) != "SQLite format 3\x00" {
+		t.Fatalf("backup is not sqlite: %q", head)
+	}
+}

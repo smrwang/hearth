@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -64,6 +65,23 @@ func (s *Server) projectMemberIDs(projectID int64) []int64 {
 	return ids
 }
 
+func (s *Server) projectTaskIDs(projectID int64) ([]int64, error) {
+	rows, err := s.db.Query(`SELECT id FROM tasks WHERE project_id = ? ORDER BY id`, projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	ids := []int64{}
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
 func (s *Server) projectForViewer(projectID, viewerID int64) (Project, error) {
 	var p Project
 	var statusesJSON string
@@ -84,8 +102,11 @@ func (s *Server) projectForViewer(projectID, viewerID int64) (Project, error) {
 		p.Role = &roleCopy
 	}
 	_ = s.db.QueryRow(`SELECT COUNT(*) FROM project_members WHERE project_id = ?`, projectID).Scan(&p.MemberCount)
+	_ = s.db.QueryRow(`SELECT COUNT(*) FROM tasks WHERE project_id = ?`, projectID).Scan(&p.TotalTasks)
 	_ = s.db.QueryRow(`SELECT COUNT(*) FROM tasks WHERE project_id = ? AND status <> 'done'`, projectID).Scan(&p.OpenTasks)
 	_ = s.db.QueryRow(`SELECT COUNT(*) FROM tasks WHERE project_id = ? AND status = 'done'`, projectID).Scan(&p.DoneTasks)
+	_ = s.db.QueryRow(`SELECT COUNT(*) FROM tasks WHERE project_id = ? AND status = 'in_progress'`, projectID).Scan(&p.InProgressTasks)
+	_ = s.db.QueryRow(`SELECT COUNT(*) FROM tasks WHERE project_id = ? AND status <> 'done' AND due_date IS NOT NULL AND due_date <> '' AND due_date < date('now')`, projectID).Scan(&p.OverdueTasks)
 	return p, nil
 }
 
@@ -698,8 +719,8 @@ func (s *Server) taskByID(base string, id int64) (*Task, error) {
 	var assignee, feedback sql.NullInt64
 	var due sql.NullString
 	var createdBy int64
-	err := s.db.QueryRow(`SELECT id, project_id, key, title, description, type, status, priority, assignee_id, due_date, created_by, created_at, updated_at, feedback_id
-		FROM tasks WHERE id = ?`, id).Scan(&t.ID, &t.ProjectID, &t.Key, &t.Title, &t.Description, &t.Type, &t.Status, &t.Priority, &assignee, &due, &createdBy, &t.CreatedAt, &t.UpdatedAt, &feedback)
+	err := s.db.QueryRow(`SELECT id, project_id, key, title, description, type, status, priority, assignee_id, due_date, created_by, created_at, updated_at, feedback_id, external_url
+		FROM tasks WHERE id = ?`, id).Scan(&t.ID, &t.ProjectID, &t.Key, &t.Title, &t.Description, &t.Type, &t.Status, &t.Priority, &assignee, &due, &createdBy, &t.CreatedAt, &t.UpdatedAt, &feedback, &t.ExternalURL)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, notFound("task_not_found", "任务不存在")
 	}
@@ -725,6 +746,24 @@ func (s *Server) taskByID(base string, id int64) (*Task, error) {
 	if err != nil {
 		return nil, err
 	}
+	t.DependsOn = []int64{}
+	rows, err := s.db.Query(`SELECT depends_on_id FROM task_dependencies WHERE task_id = ? ORDER BY depends_on_id`, id)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var dep int64
+		if err := rows.Scan(&dep); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		t.DependsOn = append(t.DependsOn, dep)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
 	return &t, nil
 }
 
@@ -807,6 +846,14 @@ func (s *Server) createTask(projectID int64, p *principal, req taskCreateRequest
 	if req.DueDate != nil && !validDueDate(*req.DueDate) {
 		return nil, badRequest("invalid_due_date", "dueDate 格式无效")
 	}
+	externalURL, err := normalizeExternalURL(req.ExternalURL)
+	if err != nil {
+		return nil, err
+	}
+	deps := req.DependsOnIDs
+	if deps == nil {
+		deps = req.DependsOn
+	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return nil, err
@@ -817,8 +864,11 @@ func (s *Server) createTask(projectID int64, p *principal, req taskCreateRequest
 			return nil, err
 		}
 	}
-	task, err := s.insertTaskTx(tx, rec, projectID, p.User.ID, req.Title, req.Description, req.Type, status, req.Priority, req.AssigneeID, req.DueDate, nil)
+	task, err := s.insertTaskTx(tx, rec, projectID, p.User.ID, req.Title, req.Description, req.Type, status, req.Priority, req.AssigneeID, req.DueDate, nil, externalURL)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.setTaskDependenciesTx(tx, projectID, task, deps); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -834,13 +884,16 @@ func (s *Server) createTask(projectID int64, p *principal, req taskCreateRequest
 }
 
 type taskCreateRequest struct {
-	Title       string  `json:"title"`
-	Description string  `json:"description"`
-	Type        string  `json:"type"`
-	Status      string  `json:"status"`
-	Priority    string  `json:"priority"`
-	AssigneeID  *int64  `json:"assigneeId"`
-	DueDate     *string `json:"dueDate"`
+	Title        string  `json:"title"`
+	Description  string  `json:"description"`
+	Type         string  `json:"type"`
+	Status       string  `json:"status"`
+	Priority     string  `json:"priority"`
+	AssigneeID   *int64  `json:"assigneeId"`
+	DueDate      *string `json:"dueDate"`
+	ExternalURL  string  `json:"externalUrl"`
+	DependsOnIDs []int64 `json:"dependsOnIds"`
+	DependsOn    []int64 `json:"dependsOn"`
 }
 
 type queryRower interface {
@@ -861,7 +914,7 @@ func (s *Server) validateProjectAssignee(q queryRower, projectID, userID int64) 
 	return nil
 }
 
-func (s *Server) insertTaskTx(tx *sql.Tx, rec *projectRecord, projectID, createdBy int64, title, description, typ, status, priority string, assigneeID *int64, dueDate *string, feedbackID *int64) (int64, error) {
+func (s *Server) insertTaskTx(tx *sql.Tx, rec *projectRecord, projectID, createdBy int64, title, description, typ, status, priority string, assigneeID *int64, dueDate *string, feedbackID *int64, externalURL string) (int64, error) {
 	nextNo := rec.NextTaskNo
 	if _, err := tx.Exec(`UPDATE projects SET next_task_no = next_task_no + 1 WHERE id = ?`, projectID); err != nil {
 		return 0, err
@@ -883,8 +936,8 @@ func (s *Server) insertTaskTx(tx *sql.Tx, rec *projectRecord, projectID, created
 	if feedbackID != nil {
 		feedback = *feedbackID
 	}
-	res, err := tx.Exec(`INSERT INTO tasks(project_id, key, title, description, type, status, priority, assignee_id, due_date, created_by, created_at, updated_at, feedback_id)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, projectID, key, title, description, typ, status, priority, assignee, due, createdBy, now, now, feedback)
+	res, err := tx.Exec(`INSERT INTO tasks(project_id, key, title, description, type, status, priority, assignee_id, due_date, created_by, created_at, updated_at, feedback_id, external_url)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, projectID, key, title, description, typ, status, priority, assignee, due, createdBy, now, now, feedback, externalURL)
 	if err != nil {
 		return 0, err
 	}
@@ -985,13 +1038,16 @@ func (s *Server) handleUpdateTask(w http.ResponseWriter, r *http.Request) {
 }
 
 type taskPatchRequest struct {
-	Title       *string         `json:"title"`
-	Description *string         `json:"description"`
-	Type        *string         `json:"type"`
-	Status      *string         `json:"status"`
-	Priority    *string         `json:"priority"`
-	AssigneeID  json.RawMessage `json:"assigneeId"`
-	DueDate     json.RawMessage `json:"dueDate"`
+	Title        *string         `json:"title"`
+	Description  *string         `json:"description"`
+	Type         *string         `json:"type"`
+	Status       *string         `json:"status"`
+	Priority     *string         `json:"priority"`
+	AssigneeID   json.RawMessage `json:"assigneeId"`
+	DueDate      json.RawMessage `json:"dueDate"`
+	ExternalURL  *string         `json:"externalUrl"`
+	DependsOnIDs []int64         `json:"dependsOnIds"`
+	DependsOn    []int64         `json:"dependsOn"`
 }
 
 func decodeInt64Nullable(raw json.RawMessage) (*int64, bool, error) {
@@ -1049,7 +1105,7 @@ func (s *Server) applyTaskPatch(id int64, p *principal, req taskPatchRequest, ba
 	newAssignee := oldAssignee
 	assigneeSpecified := false
 	if role == "member" {
-		if req.Title != nil || req.Description != nil || req.Type != nil || req.Priority != nil || len(req.DueDate) > 0 {
+		if req.Title != nil || req.Description != nil || req.Type != nil || req.Priority != nil || len(req.DueDate) > 0 || req.ExternalURL != nil || req.DependsOnIDs != nil || req.DependsOn != nil {
 			return nil, forbidden("forbidden", "项目普通成员只能领取任务或标记完成")
 		}
 		if req.Status != nil && *req.Status != "done" {
@@ -1133,6 +1189,14 @@ func (s *Server) applyTaskPatch(id int64, p *principal, req taskPatchRequest, ba
 			sets = append(sets, "assignee_id = NULL")
 		}
 	}
+	if req.ExternalURL != nil {
+		v, err := normalizeExternalURL(*req.ExternalURL)
+		if err != nil {
+			return nil, err
+		}
+		sets = append(sets, "external_url = ?")
+		args = append(args, v)
+	}
 	if due, specified, err := decodeStringNullable(req.DueDate); err != nil {
 		return nil, err
 	} else if specified {
@@ -1146,14 +1210,32 @@ func (s *Server) applyTaskPatch(id int64, p *principal, req taskPatchRequest, ba
 			args = append(args, *due)
 		}
 	}
-	if len(sets) == 0 {
+	deps := req.DependsOnIDs
+	if deps == nil {
+		deps = req.DependsOn
+	}
+	if len(sets) == 0 && deps == nil {
 		return old, nil
 	}
-	now := nowString()
-	sets = append(sets, "updated_at = ?")
-	args = append(args, now, id)
-	if _, err := s.db.Exec(`UPDATE tasks SET `+strings.Join(sets, ", ")+` WHERE id = ?`, args...); err != nil {
-		return nil, err
+	if len(sets) > 0 {
+		sets = append(sets, "updated_at = ?")
+		args = append(args, nowString(), id)
+		if _, err := s.db.Exec(`UPDATE tasks SET `+strings.Join(sets, ", ")+` WHERE id = ?`, args...); err != nil {
+			return nil, err
+		}
+	}
+	if deps != nil {
+		tx, err := s.db.Begin()
+		if err != nil {
+			return nil, err
+		}
+		defer tx.Rollback()
+		if err := s.setTaskDependenciesTx(tx, old.ProjectID, id, deps); err != nil {
+			return nil, err
+		}
+		if err := tx.Commit(); err != nil {
+			return nil, err
+		}
 	}
 	updated, err := s.taskByID(base, id)
 	if err != nil {
@@ -1370,6 +1452,9 @@ func (s *Server) resolveFeedbackForCompletedTask(task *Task, base string) {
 		return
 	}
 	if n, _ := res.RowsAffected(); n > 0 {
+		var title string
+		_ = s.db.QueryRow(`SELECT title FROM feedback WHERE id = ?`, *task.FeedbackID).Scan(&title)
+		s.notifyFeedbackWatchers(*task.FeedbackID, "feedback_status", "反馈状态更新", truncateRunes("「"+title+"」状态已更新为 resolved", 180), 0, "/feedback/"+strconv.FormatInt(*task.FeedbackID, 10))
 		s.broadcastFeedbackUpdated(base, *task.FeedbackID)
 	}
 }
@@ -1469,4 +1554,353 @@ func (s *Server) sendSystemMessage(convID int64, content string) error {
 		}
 	}
 	return nil
+}
+
+func normalizeExternalURL(raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", nil
+	}
+	if len(raw) > 1000 {
+		return "", badRequest("invalid_external_url", "外部链接过长")
+	}
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil {
+		return "", badRequest("invalid_external_url", "外部链接必须是 http 或 https 地址")
+	}
+	return raw, nil
+}
+
+func (s *Server) setTaskDependenciesTx(tx *sql.Tx, projectID, taskID int64, deps []int64) error {
+	clean := []int64{}
+	seen := map[int64]bool{}
+	for _, id := range deps {
+		if id <= 0 || id == taskID || seen[id] {
+			if id == taskID {
+				return badRequest("dependency_self", "任务不能依赖自己")
+			}
+			if id <= 0 {
+				return badRequest("invalid_dependency", "依赖任务无效")
+			}
+			continue
+		}
+		seen[id] = true
+		var n int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM tasks WHERE id = ? AND project_id = ?`, id, projectID).Scan(&n); err != nil {
+			return err
+		}
+		if n == 0 {
+			return badRequest("invalid_dependency", "依赖任务必须属于同一项目")
+		}
+		clean = append(clean, id)
+	}
+	// Build the whole project graph with the proposed replacement.
+	adj := map[int64][]int64{}
+	rows, err := tx.Query(`SELECT d.task_id, d.depends_on_id FROM task_dependencies d JOIN tasks t ON t.id = d.task_id WHERE t.project_id = ?`, projectID)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var a, b int64
+		if err := rows.Scan(&a, &b); err != nil {
+			rows.Close()
+			return err
+		}
+		adj[a] = append(adj[a], b)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	adj[taskID] = clean
+	if path, cycle := dependencyCycle(adj, taskID); cycle {
+		keys := make([]string, 0, len(path))
+		for _, id := range path {
+			var key string
+			if err := tx.QueryRow(`SELECT key FROM tasks WHERE id = ?`, id).Scan(&key); err != nil {
+				key = strconv.FormatInt(id, 10)
+			}
+			keys = append(keys, key)
+		}
+		return badRequest("dependency_cycle", "依赖关系存在环："+strings.Join(keys, " → "))
+	}
+	if _, err := tx.Exec(`DELETE FROM task_dependencies WHERE task_id = ?`, taskID); err != nil {
+		return err
+	}
+	for _, id := range clean {
+		if _, err := tx.Exec(`INSERT INTO task_dependencies(task_id, depends_on_id) VALUES (?, ?)`, taskID, id); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec(`UPDATE tasks SET updated_at = ? WHERE id = ?`, nowString(), taskID); err != nil {
+		return err
+	}
+	return nil
+}
+
+func dependencyCycle(adj map[int64][]int64, start int64) ([]int64, bool) {
+	state := map[int64]int{}
+	path := []int64{}
+	var dfs func(int64) ([]int64, bool)
+	dfs = func(node int64) ([]int64, bool) {
+		state[node] = 1
+		path = append(path, node)
+		for _, next := range adj[node] {
+			if state[next] == 1 {
+				idx := 0
+				for idx < len(path) && path[idx] != next {
+					idx++
+				}
+				out := append([]int64{}, path[idx:]...)
+				out = append(out, next)
+				return out, true
+			}
+			if state[next] == 0 {
+				if p, ok := dfs(next); ok {
+					return p, true
+				}
+			}
+		}
+		state[node] = 2
+		path = path[:len(path)-1]
+		return nil, false
+	}
+	return dfs(start)
+}
+
+func (s *Server) taskKey(id int64) string {
+	var key string
+	if err := s.db.QueryRow(`SELECT key FROM tasks WHERE id = ?`, id).Scan(&key); err != nil {
+		return strconv.FormatInt(id, 10)
+	}
+	return key
+}
+
+func (s *Server) handleProjectDependencies(w http.ResponseWriter, r *http.Request) {
+	p := contextPrincipal(r.Context())
+	projectID, err := pathID(r, "id")
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if _, _, err := s.taskAccess(projectID, p); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	ids, err := s.projectTaskIDs(projectID)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	tasks := make([]Task, 0, len(ids))
+	edges := []TaskDependency{}
+	for _, id := range ids {
+		t, err := s.taskByID(s.baseURL(r), id)
+		if err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		tasks = append(tasks, *t)
+		for _, dep := range t.DependsOn {
+			edges = append(edges, TaskDependency{TaskID: t.ID, DependsOnID: dep})
+		}
+	}
+	writeJSON(w, http.StatusOK, ProjectDependencies{Tasks: tasks, Edges: edges})
+}
+
+func (s *Server) projectDocByID(projectID, docID int64) (ProjectDoc, error) {
+	var d ProjectDoc
+	var updatedBy int64
+	err := s.db.QueryRow(`SELECT id, project_id, title, body, updated_by, created_at, updated_at FROM project_docs WHERE id = ? AND project_id = ?`, docID, projectID).
+		Scan(&d.ID, &d.ProjectID, &d.Title, &d.Body, &updatedBy, &d.CreatedAt, &d.UpdatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return d, notFound("project_doc_not_found", "项目文档不存在")
+	}
+	if err != nil {
+		return d, err
+	}
+	d.UpdatedBy, err = s.userByID(updatedBy)
+	return d, err
+}
+
+func (s *Server) handleListProjectDocs(w http.ResponseWriter, r *http.Request) {
+	p := contextPrincipal(r.Context())
+	projectID, err := pathID(r, "id")
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if _, _, err := s.taskAccess(projectID, p); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	rows, err := s.db.Query(`SELECT id, project_id, title, body, updated_by, created_at, updated_at FROM project_docs WHERE project_id = ? ORDER BY updated_at DESC, id DESC`, projectID)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	type row struct {
+		doc       ProjectDoc
+		updatedBy int64
+	}
+	raw := []row{}
+	for rows.Next() {
+		var item row
+		if err := rows.Scan(&item.doc.ID, &item.doc.ProjectID, &item.doc.Title, &item.doc.Body, &item.updatedBy, &item.doc.CreatedAt, &item.doc.UpdatedAt); err != nil {
+			rows.Close()
+			s.fail(w, r, err)
+			return
+		}
+		raw = append(raw, item)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		s.fail(w, r, err)
+		return
+	}
+	rows.Close()
+	items := make([]ProjectDoc, 0, len(raw))
+	for _, item := range raw {
+		if u, err := s.userByID(item.updatedBy); err == nil {
+			item.doc.UpdatedBy = u
+		}
+		items = append(items, item.doc)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+func (s *Server) handleCreateProjectDoc(w http.ResponseWriter, r *http.Request) {
+	p := contextPrincipal(r.Context())
+	projectID, err := pathID(r, "id")
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if _, _, err := s.taskAccess(projectID, p); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	var req struct {
+		Title string `json:"title"`
+		Body  string `json:"body"`
+	}
+	if err := decodeJSONBody(w, r, &req); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	req.Title = strings.TrimSpace(req.Title)
+	if req.Title == "" || len([]rune(req.Title)) > 200 {
+		s.fail(w, r, badRequest("invalid_title", "文档标题需为 1-200 个字符"))
+		return
+	}
+	if len([]rune(req.Body)) > 50000 {
+		s.fail(w, r, badRequest("invalid_body", "文档正文过长"))
+		return
+	}
+	now := nowString()
+	res, err := s.db.Exec(`INSERT INTO project_docs(project_id, title, body, updated_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`, projectID, req.Title, req.Body, p.User.ID, now, now)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	id, _ := res.LastInsertId()
+	doc, err := s.projectDocByID(projectID, id)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, doc)
+}
+
+func (s *Server) handleUpdateProjectDoc(w http.ResponseWriter, r *http.Request) {
+	p := contextPrincipal(r.Context())
+	projectID, err := pathID(r, "id")
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	docID, err := pathID(r, "docId")
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if _, _, err := s.taskAccess(projectID, p); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	var req struct {
+		Title *string `json:"title"`
+		Body  *string `json:"body"`
+	}
+	if err := decodeJSONBody(w, r, &req); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	sets := []string{}
+	args := []any{}
+	if req.Title != nil {
+		v := strings.TrimSpace(*req.Title)
+		if v == "" || len([]rune(v)) > 200 {
+			s.fail(w, r, badRequest("invalid_title", "文档标题需为 1-200 个字符"))
+			return
+		}
+		sets = append(sets, "title = ?")
+		args = append(args, v)
+	}
+	if req.Body != nil {
+		if len([]rune(*req.Body)) > 50000 {
+			s.fail(w, r, badRequest("invalid_body", "文档正文过长"))
+			return
+		}
+		sets = append(sets, "body = ?")
+		args = append(args, *req.Body)
+	}
+	if len(sets) > 0 {
+		sets = append(sets, "updated_by = ?", "updated_at = ?")
+		args = append(args, p.User.ID, nowString(), projectID, docID)
+		res, err := s.db.Exec(`UPDATE project_docs SET `+strings.Join(sets, ", ")+` WHERE project_id = ? AND id = ?`, args...)
+		if err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			s.fail(w, r, notFound("project_doc_not_found", "项目文档不存在"))
+			return
+		}
+	}
+	doc, err := s.projectDocByID(projectID, docID)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, doc)
+}
+
+func (s *Server) handleDeleteProjectDoc(w http.ResponseWriter, r *http.Request) {
+	p := contextPrincipal(r.Context())
+	projectID, err := pathID(r, "id")
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	docID, err := pathID(r, "docId")
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if _, _, err := s.taskAccess(projectID, p); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	res, err := s.db.Exec(`DELETE FROM project_docs WHERE project_id = ? AND id = ?`, projectID, docID)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		s.fail(w, r, notFound("project_doc_not_found", "项目文档不存在"))
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }

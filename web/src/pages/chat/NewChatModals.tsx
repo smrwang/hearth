@@ -68,7 +68,7 @@ export function DmModal({ open, onClose }: CommonModalProps) {
   );
 }
 
-export function GroupCreateModal({ open, onClose }: CommonModalProps) {
+export function GroupCreateModal({ open, onClose, onCreated }: CommonModalProps & { onCreated?: (group: Group) => void }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [name, setName] = useState('');
@@ -102,6 +102,7 @@ export function GroupCreateModal({ open, onClose }: CommonModalProps) {
       await queryClient.invalidateQueries({ queryKey: ['groups'] });
       onClose();
       navigate(`/chat?c=${group.conversationId}`);
+      onCreated?.(group);
     } catch (createError) {
       setError(createError instanceof ApiError ? createError.message : '创建群聊失败，请稍后重试。');
     } finally {

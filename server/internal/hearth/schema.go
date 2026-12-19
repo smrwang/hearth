@@ -398,4 +398,39 @@ CREATE TABLE group_join_requests (
 CREATE INDEX idx_group_join_requests_status ON group_join_requests(group_id, status);
 `
 
-var migrations = []string{schemaMigration1, schemaMigration2, schemaMigration3, schemaMigration4, schemaMigration5, schemaMigration6, schemaMigration7, schemaMigration8}
+const schemaMigration9 = `
+ALTER TABLE group_members ADD COLUMN muted_until TEXT NOT NULL DEFAULT '';
+ALTER TABLE group_members ADD COLUMN banned INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE groups ADD COLUMN all_muted INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE groups ADD COLUMN welcome_message TEXT NOT NULL DEFAULT '';
+ALTER TABLE messages ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE attachments ADD COLUMN thumb TEXT NOT NULL DEFAULT '';
+ALTER TABLE tasks ADD COLUMN external_url TEXT NOT NULL DEFAULT '';
+ALTER TABLE instance_settings ADD COLUMN feedback_template TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE invites ADD COLUMN note TEXT NOT NULL DEFAULT '';
+CREATE TABLE task_dependencies (
+  task_id INTEGER NOT NULL,
+  depends_on_id INTEGER NOT NULL,
+  PRIMARY KEY (task_id, depends_on_id)
+);
+CREATE INDEX idx_task_dependencies_depends_on ON task_dependencies(depends_on_id);
+CREATE TABLE project_docs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  project_id INTEGER NOT NULL,
+  title TEXT NOT NULL,
+  body TEXT NOT NULL DEFAULT '',
+  updated_by INTEGER NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX idx_project_docs_project ON project_docs(project_id, id);
+CREATE TABLE feedback_watchers (
+  feedback_id INTEGER NOT NULL,
+  user_id INTEGER NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (feedback_id, user_id)
+);
+CREATE INDEX idx_feedback_watchers_user ON feedback_watchers(user_id);
+`
+
+var migrations = []string{schemaMigration1, schemaMigration2, schemaMigration3, schemaMigration4, schemaMigration5, schemaMigration6, schemaMigration7, schemaMigration8, schemaMigration9}

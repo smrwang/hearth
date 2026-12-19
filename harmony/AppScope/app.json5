@@ -2,8 +2,8 @@
   "app": {
     "bundleName": "com.hearth.client",
     "vendor": "Hearth",
-    "versionCode": 2000007,
-    "versionName": "0.2.7",
+    "versionCode": 2000008,
+    "versionName": "0.2.8",
     "icon": "$media:app_icon",
     "label": "$string:app_name"
   }

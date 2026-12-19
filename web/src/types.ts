@@ -35,6 +35,7 @@ export interface Instance {
   emailEnabled?: boolean;
   emailRequired?: boolean;
   setupCompleted?: boolean;
+  feedbackTemplate?: string[];
 }
 
 export interface SMTPInfo {
@@ -66,6 +67,7 @@ export interface Attachment {
   url: string;
   width?: number;
   height?: number;
+  thumb?: string;
 }
 
 export interface Message {
@@ -81,6 +83,7 @@ export interface Message {
   createdAt: string;
   editedAt?: string;
   deletedAt?: string;
+  pinned?: boolean;
 }
 
 export type ConversationKind = 'dm' | 'group';
@@ -109,6 +112,8 @@ export interface Group {
   avatar?: string;
   discoverable?: boolean;
   joinPolicy?: 'open' | 'approval' | 'closed' | string;
+  allMuted?: boolean;
+  welcomeMessage?: string;
   memberCount: number;
   role: GroupRole | string;
   conversationId: number;
@@ -128,6 +133,7 @@ export interface GroupJoinRequest {
 export interface GroupMember {
   user: User;
   role: GroupRole | string;
+  mutedUntil?: string;
 }
 
 export interface GroupDetail {
@@ -156,6 +162,8 @@ export interface Feedback {
   attachments: Attachment[];
   taskId?: number;
   canDelete?: boolean;
+  canEdit?: boolean;
+  watching?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -239,6 +247,9 @@ export interface Project {
   memberCount: number;
   openTasks: number;
   doneTasks: number;
+  totalTasks?: number;
+  inProgressTasks?: number;
+  overdueTasks?: number;
   createdAt: string;
 }
 
@@ -280,6 +291,28 @@ export interface Task {
   createdAt: string;
   updatedAt: string;
   feedbackId?: number;
+  externalUrl?: string;
+  dependsOn?: number[];
+}
+
+export interface ProjectDoc {
+  id: number;
+  projectId: number;
+  title: string;
+  body: string;
+  updatedBy: User;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface TaskDependency {
+  taskId: number;
+  dependsOnId: number;
+}
+
+export interface ProjectDependencies {
+  tasks: Task[];
+  edges: TaskDependency[];
 }
 
 export interface NotificationItem {
@@ -322,6 +355,9 @@ export interface AdminStats {
   feedback: number;
   messages: number;
   online: number;
+  pendingRegistrations?: number;
+  weekFeedback?: number;
+  unreadAnnouncements?: number;
 }
 
 export interface NotificationPrefs {
@@ -392,6 +428,8 @@ export interface AdminInvite {
   expiresAt?: string;
   createdAt: string;
   active: boolean;
+  note?: string;
+  createdBy?: User;
 }
 
 export interface RegistrationRequest {

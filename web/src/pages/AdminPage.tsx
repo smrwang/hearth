@@ -49,7 +49,7 @@ async function copyText(value: string, label: string) {
   toast(ok ? `${label}已复制` : '复制失败，请手动选择文本复制。', ok ? 'success' : 'error');
 }
 
-function AdminOverview() {
+function AdminOverview({ onOpenRequests }: { onOpenRequests: () => void }) {
   const queryClient = useQueryClient();
   const { status: socketStatus } = useSocket();
   const [qrInvite, setQrInvite] = useState(false);
@@ -129,6 +129,18 @@ function AdminOverview() {
           <ErrorState error={statsQuery.error} compact onRetry={() => void statsQuery.refetch()} />
         ) : (
           <div className="admin-stat-grid">
+            <button type="button" className="admin-stat-card admin-stat-action" onClick={onOpenRequests}>
+              <span><Icon name="clock" size={16} /> 待审核注册</span>
+              <strong>{stats.pendingRegistrations ?? 0}</strong>
+            </button>
+            <div className="admin-stat-card">
+              <span><Icon name="feedback" size={16} /> 近 7 天反馈</span>
+              <strong>{stats.weekFeedback ?? 0}</strong>
+            </div>
+            <div className="admin-stat-card">
+              <span><Icon name="bell" size={16} /> 未读公告</span>
+              <strong>{stats.unreadAnnouncements ?? 0}</strong>
+            </div>
             <div className="admin-stat-card">
               <span><Icon name="users" size={16} /> 用户</span>
               <strong>{stats.users}</strong>
@@ -305,6 +317,7 @@ function AdminSettingsTab({ instance }: { instance: Instance }) {
       ? instance.embedAllowOrigins.join(', ')
       : instance.embedAllowOrigins || '',
   );
+  const [feedbackTemplate, setFeedbackTemplate] = useState((instance.feedbackTemplate || []).join('\n'));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
@@ -325,6 +338,7 @@ function AdminSettingsTab({ instance }: { instance: Instance }) {
         inviteRequired,
         embedInviteEnabled,
         embedAllowOrigins: embedAllowOrigins.trim(),
+        feedbackTemplate: feedbackTemplate.split('\n').map((line) => line.trim()).filter(Boolean),
       });
       queryClient.setQueryData(['admin', 'settings'], updated);
       void queryClient.invalidateQueries({ queryKey: ['instance'] });
@@ -378,6 +392,17 @@ function AdminSettingsTab({ instance }: { instance: Instance }) {
           rows={3}
           value={description}
           onChange={(event) => setDescription(event.target.value)}
+          disabled={saving}
+        />
+      </FormField>
+      <FormField label="反馈提交模板" htmlFor="admin-settings-feedback-template" hint="每行一个输入项，例如：版本 / 环境 / 复现步骤。最多 12 项。">
+        <textarea
+          id="admin-settings-feedback-template"
+          className="textarea"
+          rows={4}
+          value={feedbackTemplate}
+          onChange={(event) => setFeedbackTemplate(event.target.value)}
+          placeholder={'版本\n环境\n复现步骤'}
           disabled={saving}
         />
       </FormField>
@@ -1172,6 +1197,7 @@ function CreateInviteModal({ open, onClose }: CreateInviteModalProps) {
   const queryClient = useQueryClient();
   const [maxUses, setMaxUses] = useState('1');
   const [expiresInHours, setExpiresInHours] = useState('72');
+  const [note, setNote] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
@@ -1180,6 +1206,7 @@ function CreateInviteModal({ open, onClose }: CreateInviteModalProps) {
       setError('');
       setMaxUses('1');
       setExpiresInHours('72');
+      setNote('');
     }
   }, [open]);
 
@@ -1201,6 +1228,7 @@ function CreateInviteModal({ open, onClose }: CreateInviteModalProps) {
       const created = await api.post<AdminInvite>('/admin/invites', {
         maxUses: uses,
         expiresInHours: hours,
+        note: note.trim(),
       });
       toast(`邀请码已创建：${created.code}`, 'success', 6000);
       void queryClient.invalidateQueries({ queryKey: ['admin', 'invites'] });
@@ -1260,6 +1288,17 @@ function CreateInviteModal({ open, onClose }: CreateInviteModalProps) {
             step={1}
             value={expiresInHours}
             onChange={(event) => setExpiresInHours(event.target.value)}
+            disabled={saving}
+          />
+        </FormField>
+        <FormField label="用途备注" htmlFor="invite-note" hint="例如：给测试团队、活动报名。">
+          <input
+            id="invite-note"
+            className="input"
+            value={note}
+            onChange={(event) => setNote(event.target.value)}
+            maxLength={200}
+            placeholder="可选"
             disabled={saving}
           />
         </FormField>
@@ -1331,6 +1370,8 @@ function AdminInvitesTab() {
             <thead>
               <tr>
                 <th>邀请码</th>
+                <th>用途</th>
+                <th>创建人</th>
                 <th>使用情况</th>
                 <th>状态</th>
                 <th>到期时间</th>
@@ -1352,6 +1393,8 @@ function AdminInvitesTab() {
                       <Icon name="copy" size={14} />
                     </button>
                   </td>
+                  <td>{invite.note || '—'}</td>
+                  <td>{invite.createdBy ? (invite.createdBy.displayName || invite.createdBy.username) : '—'}</td>
                   <td>
                     {invite.usedCount} / {invite.maxUses ?? '不限'}
                   </td>
@@ -1958,7 +2001,7 @@ export function AdminPage() {
         />
       </div>
 
-      {tab === 'overview' && <AdminOverview />}
+      {tab === 'overview' && <AdminOverview onOpenRequests={() => setTab('requests')} />}
       {tab === 'users' && <AdminUsersTab />}
       {tab === 'requests' && <AdminRequestsTab />}
       {tab === 'invites' && <AdminInvitesTab />}

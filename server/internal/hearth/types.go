@@ -41,6 +41,7 @@ type Instance struct {
 	EmailEnabled       bool     `json:"emailEnabled"`
 	EmailRequired      bool     `json:"emailRequired"`
 	SetupCompleted     bool     `json:"setupCompleted"`
+	FeedbackTemplate   []string `json:"feedbackTemplate,omitempty"`
 }
 
 type SMTPInfo struct {
@@ -69,6 +70,7 @@ type Attachment struct {
 	URL    string `json:"url"`
 	Width  int    `json:"width,omitempty"`
 	Height int    `json:"height,omitempty"`
+	Thumb  string `json:"thumb,omitempty"`
 }
 
 type Message struct {
@@ -84,6 +86,7 @@ type Message struct {
 	CreatedAt      string       `json:"createdAt"`
 	EditedAt       *string      `json:"editedAt,omitempty"`
 	DeletedAt      *string      `json:"deletedAt,omitempty"`
+	Pinned         bool         `json:"pinned,omitempty"`
 }
 
 type Conversation struct {
@@ -114,6 +117,8 @@ type Group struct {
 	Avatar         string `json:"avatar"`
 	Discoverable   bool   `json:"discoverable"`
 	JoinPolicy     string `json:"joinPolicy"`
+	AllMuted       bool   `json:"allMuted"`
+	WelcomeMessage string `json:"welcomeMessage"`
 	MemberCount    int    `json:"memberCount"`
 	Role           string `json:"role"`
 	ConversationID int64  `json:"conversationId"`
@@ -131,8 +136,9 @@ type GroupJoinRequest struct {
 }
 
 type GroupMember struct {
-	User User   `json:"user"`
-	Role string `json:"role"`
+	User       User    `json:"user"`
+	Role       string  `json:"role"`
+	MutedUntil *string `json:"mutedUntil,omitempty"`
 }
 
 type GroupDetail struct {
@@ -152,6 +158,8 @@ type Feedback struct {
 	Attachments []Attachment `json:"attachments"`
 	TaskID      *int64       `json:"taskId,omitempty"`
 	CanDelete   bool         `json:"canDelete,omitempty"`
+	CanEdit     bool         `json:"canEdit,omitempty"`
+	Watching    bool         `json:"watching,omitempty"`
 	CreatedAt   string       `json:"createdAt"`
 	UpdatedAt   string       `json:"updatedAt"`
 }
@@ -220,16 +228,19 @@ type Release struct {
 }
 
 type Project struct {
-	ID          int64   `json:"id"`
-	Key         string  `json:"key"`
-	Name        string  `json:"name"`
-	Description string  `json:"description"`
-	OwnerID     int64   `json:"ownerId"`
-	Role        *string `json:"role"`
-	MemberCount int     `json:"memberCount"`
-	OpenTasks   int     `json:"openTasks"`
-	DoneTasks   int     `json:"doneTasks"`
-	CreatedAt   string  `json:"createdAt"`
+	ID              int64   `json:"id"`
+	Key             string  `json:"key"`
+	Name            string  `json:"name"`
+	Description     string  `json:"description"`
+	OwnerID         int64   `json:"ownerId"`
+	Role            *string `json:"role"`
+	MemberCount     int     `json:"memberCount"`
+	OpenTasks       int     `json:"openTasks"`
+	DoneTasks       int     `json:"doneTasks"`
+	TotalTasks      int     `json:"totalTasks"`
+	InProgressTasks int     `json:"inProgressTasks"`
+	OverdueTasks    int     `json:"overdueTasks"`
+	CreatedAt       string  `json:"createdAt"`
 }
 
 type ProjectMember struct {
@@ -267,6 +278,28 @@ type Task struct {
 	CreatedAt   string  `json:"createdAt"`
 	UpdatedAt   string  `json:"updatedAt"`
 	FeedbackID  *int64  `json:"feedbackId,omitempty"`
+	ExternalURL string  `json:"externalUrl,omitempty"`
+	DependsOn   []int64 `json:"dependsOn,omitempty"`
+}
+
+type ProjectDoc struct {
+	ID        int64  `json:"id"`
+	ProjectID int64  `json:"projectId"`
+	Title     string `json:"title"`
+	Body      string `json:"body"`
+	UpdatedBy User   `json:"updatedBy"`
+	CreatedAt string `json:"createdAt"`
+	UpdatedAt string `json:"updatedAt"`
+}
+
+type TaskDependency struct {
+	TaskID      int64 `json:"taskId"`
+	DependsOnID int64 `json:"dependsOnId"`
+}
+
+type ProjectDependencies struct {
+	Tasks []Task           `json:"tasks"`
+	Edges []TaskDependency `json:"edges"`
 }
 
 type Notification struct {
@@ -302,13 +335,16 @@ type TokenInfo struct {
 }
 
 type AdminStats struct {
-	Users    int `json:"users"`
-	Agents   int `json:"agents"`
-	Groups   int `json:"groups"`
-	Projects int `json:"projects"`
-	Feedback int `json:"feedback"`
-	Messages int `json:"messages"`
-	Online   int `json:"online"`
+	Users                int `json:"users"`
+	Agents               int `json:"agents"`
+	Groups               int `json:"groups"`
+	Projects             int `json:"projects"`
+	Feedback             int `json:"feedback"`
+	Messages             int `json:"messages"`
+	Online               int `json:"online"`
+	PendingRegistrations int `json:"pendingRegistrations"`
+	WeekFeedback         int `json:"weekFeedback"`
+	UnreadAnnouncements  int `json:"unreadAnnouncements"`
 }
 
 type NotificationPrefs struct {
@@ -328,6 +364,8 @@ type Invite struct {
 	ExpiresAt *string `json:"expiresAt,omitempty"`
 	CreatedAt string  `json:"createdAt"`
 	Active    bool    `json:"active"`
+	Note      string  `json:"note,omitempty"`
+	CreatedBy *User   `json:"createdBy,omitempty"`
 }
 
 type RegistrationRequest struct {

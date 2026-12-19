@@ -108,6 +108,7 @@ type settingsPatch struct {
 	InviteRequired     *bool         `json:"inviteRequired"`
 	EmbedInviteEnabled *bool         `json:"embedInviteEnabled"`
 	EmbedAllowOrigins  *originsValue `json:"embedAllowOrigins"`
+	FeedbackTemplate   *[]string     `json:"feedbackTemplate"`
 }
 
 func (p *settingsPatch) validate() error {
@@ -130,6 +131,20 @@ func (p *settingsPatch) validate() error {
 		default:
 			return badRequest("invalid_registration", "registration 必须是 open、invite、approval 或 closed")
 		}
+	}
+	if p.FeedbackTemplate != nil {
+		if len(*p.FeedbackTemplate) > 12 {
+			return badRequest("invalid_feedback_template", "反馈模板最多 12 个输入项")
+		}
+		clean := make([]string, 0, len(*p.FeedbackTemplate))
+		for i := range *p.FeedbackTemplate {
+			v := strings.TrimSpace((*p.FeedbackTemplate)[i])
+			if v == "" || len([]rune(v)) > 40 {
+				return badRequest("invalid_feedback_template", "反馈模板输入项需为 1-40 个字符")
+			}
+			clean = append(clean, v)
+		}
+		*p.FeedbackTemplate = clean
 	}
 	return nil
 }
@@ -169,6 +184,10 @@ func (s *Server) applySettingsPatch(p *principal, patch settingsPatch) (Instance
 	}
 	if patch.EmbedAllowOrigins != nil {
 		sets, args, changed = append(sets, "embed_allow_origins = ?"), append(args, patch.EmbedAllowOrigins.Value), append(changed, "embedAllowOrigins")
+	}
+	if patch.FeedbackTemplate != nil {
+		encoded, _ := json.Marshal(*patch.FeedbackTemplate)
+		sets, args, changed = append(sets, "feedback_template = ?"), append(args, string(encoded)), append(changed, "feedbackTemplate")
 	}
 	if len(sets) > 0 {
 		args = append(args, 1)

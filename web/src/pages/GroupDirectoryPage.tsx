@@ -4,10 +4,13 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Group, ListResponse } from '../types';
 import { api, ApiError, queryString } from '../lib/api';
 import { toast } from '../lib/toast';
+import { isStaffRole } from '../lib/format';
+import { useAuth } from '../context/AuthContext';
 import { Avatar } from '../components/Avatar';
 import { Button } from '../components/Button';
 import { Icon } from '../components/Icon';
 import { EmptyState, ErrorState, LoadingState } from '../components/States';
+import { GroupCreateModal } from './chat/NewChatModals';
 
 const JOIN_POLICY_LABELS: Record<string, string> = {
   open: '直接加入',
@@ -18,6 +21,9 @@ const JOIN_POLICY_LABELS: Record<string, string> = {
 export function GroupDirectoryPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const { user } = useAuth();
+  const isStaff = isStaffRole(user?.role);
+  const [createOpen, setCreateOpen] = useState(false);
   const [search, setSearch] = useState('');
   const deferredSearch = useDeferredValue(search.trim());
   const [joiningId, setJoiningId] = useState<number | null>(null);
@@ -80,7 +86,20 @@ export function GroupDirectoryPage() {
         <EmptyState
           icon="globe"
           title={search.trim() ? '没有匹配的群' : '群目录还是空的'}
-          description={search.trim() ? '换一个关键词试试。' : '群主可以在群设置中把群聊展示到群目录。'}
+          description={
+            search.trim()
+              ? '换一个关键词试试。'
+              : isStaff
+                ? '创建第一个群，并在群设置中配置加入方式与目录可见性。'
+                : '你的账号暂无建群权限，如需创建群聊请联系管理员为你开通。'
+          }
+          action={
+            !search.trim() && isStaff ? (
+              <Button variant="primary" icon={<Icon name="plus" size={16} />} onClick={() => setCreateOpen(true)}>
+                创建第一个群
+              </Button>
+            ) : undefined
+          }
         />
       ) : (
         <section className="group-directory-grid">
@@ -129,6 +148,7 @@ export function GroupDirectoryPage() {
           })}
         </section>
       )}
+      <GroupCreateModal open={createOpen} onClose={() => setCreateOpen(false)} />
     </div>
   );
 }
