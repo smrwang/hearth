@@ -1,0 +1,10 @@
+.hvigor/
+build/
+entry/build/
+oh_modules/
+entry/oh_modules/
+dist/
+*.hap
+local.properties
+.idea/
+.DS_Store

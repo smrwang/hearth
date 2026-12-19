@@ -1,0 +1,15 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "hearth-remote",
+  "description": "Limits remote-origin IPC to the pinned Hearth webview window. Only the injected bridge's notify and switch-server commands are granted; navigation is restricted at runtime to the configured server origin.",
+  "windows": ["hearth"],
+  "local": false,
+  "remote": {
+    "urls": ["https://*:*", "http://*:*"]
+  },
+  "permissions": [
+    "core:default",
+    "allow-notify",
+    "allow-switch-server"
+  ]
+}

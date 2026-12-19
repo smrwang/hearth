@@ -1,0 +1,17 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "connect-local",
+  "description": "The bundled first-run connection page (label: connect); it may edit state, probe instances and open the server window.",
+  "windows": ["connect"],
+  "local": true,
+  "permissions": [
+    "core:default",
+    "allow-get-server-url",
+    "allow-set-server-url",
+    "allow-clear-server-url",
+    "allow-get-recent-servers",
+    "allow-clear-recent-servers",
+    "allow-probe-instance",
+    "allow-open-server"
+  ]
+}

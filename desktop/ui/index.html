@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Hearth</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="backdrop" aria-hidden="true">
+    <span class="glow glow-a"></span>
+    <span class="glow glow-b"></span>
+    <span class="grain"></span>
+  </div>
+
+  <main class="shell">
+    <section class="brand-panel" aria-label="关于 Hearth 桌面客户端">
+      <div class="brand-head">
+        <span class="brand-mark">
+          <img src="assets/hearth-icon.svg" width="56" height="56" alt="">
+        </span>
+        <span class="brand-word">Hearth</span>
+        <span class="brand-tag">桌面客户端</span>
+      </div>
+
+      <div class="brand-copy">
+        <p class="eyebrow">YOUR COMMUNITY · YOUR SERVER</p>
+        <h1>把社区，安放在<br>自己的<span class="accent-line">炉火旁。</span></h1>
+        <p class="lede">连接你选择的 Hearth 服务器。聊天、社区、项目与反馈，都在同一处温热地运转。</p>
+      </div>
+
+      <ul class="brand-points">
+        <li>
+          <span class="point-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="14" height="14"><path d="M5 12.5l4.2 4.2L19 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </span>
+          <span><strong>轻量外壳</strong><small>原生窗口承载完整 Web 体验</small></span>
+        </li>
+        <li>
+          <span class="point-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="14" height="14"><path d="M5 12.5l4.2 4.2L19 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </span>
+          <span><strong>服务器由你决定</strong><small>不预置账号，不绑定任何实例</small></span>
+        </li>
+        <li>
+          <span class="point-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="14" height="14"><path d="M5 12.5l4.2 4.2L19 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </span>
+          <span><strong>地址留在本机</strong><small>连接记录只写入这台设备</small></span>
+        </li>
+      </ul>
+
+      <p class="brand-foot">开源 · 自托管 · 多端同步</p>
+    </section>
+
+    <section class="connect-panel" id="connect-panel">
+      <div class="panel-inner">
+        <header class="panel-head">
+          <p class="step">开始使用</p>
+          <h2>连接你的服务器</h2>
+          <p class="sub">输入 Hearth 服务器地址，或粘贴服务器提供的连接链接。</p>
+        </header>
+
+        <form id="connect-form" novalidate autocomplete="off">
+          <label class="field-label" for="server-url">服务器地址</label>
+          <div class="input-shell">
+            <svg class="input-icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+              <circle cx="12" cy="12" r="8.2" fill="none" stroke="currentColor" stroke-width="1.7"/>
+              <path d="M3.9 12h16.2M12 3.8c2.2 2.2 3.3 5 3.3 8.2s-1.1 6-3.3 8.2c-2.2-2.2-3.3-5-3.3-8.2s1.1-6 3.3-8.2z" fill="none" stroke="currentColor" stroke-width="1.5"/>
+            </svg>
+            <input id="server-url" name="server-url" type="text" inputmode="url" autocomplete="url"
+                   spellcheck="false" autocapitalize="off" placeholder="https://chat.example.com"
+                   aria-describedby="server-hint">
+            <button type="button" id="paste-btn" class="ghost-btn" title="从剪贴板粘贴">粘贴</button>
+          </div>
+          <p class="hint" id="server-hint">支持 https；本机调试可用 http://localhost。地址会保存在本机。</p>
+          <p class="last-used" id="last-used" hidden>
+            <span class="last-dot" aria-hidden="true"></span>
+            <span>上次连接：<span id="last-used-text"></span></span>
+          </p>
+
+          <button type="submit" class="primary-btn" id="probe-btn">
+            <span class="spinner" aria-hidden="true"></span>
+            <span id="probe-label">连接服务器</span>
+            <svg class="btn-arrow" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+              <path d="M5 12h13M12.5 5.8L18.7 12l-6.2 6.2" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </button>
+        </form>
+
+        <div class="or-divider" role="separator"><span>或粘贴连接链接</span></div>
+
+        <div class="deeplink-row">
+          <label class="sr-only" for="deeplink-input">连接链接</label>
+          <input id="deeplink-input" type="text" spellcheck="false" autocapitalize="off"
+                 placeholder="hearth://connect?u=...&amp;i=...">
+          <button type="button" id="parse-btn" class="outline-btn">解析</button>
+        </div>
+        <p class="invite-note" id="invite-note" hidden></p>
+
+        <div class="error-box" id="error-box" role="alert" hidden>
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+            <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.8"/>
+            <path d="M12 7.4v5.4M12 16.3v.2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+          </svg>
+          <span id="error-text"></span>
+        </div>
+
+        <section class="preview-card" id="preview-card" aria-live="polite" hidden>
+          <div class="preview-top">
+            <div class="server-avatar" id="server-avatar" aria-hidden="true">H</div>
+            <img class="server-logo" id="server-logo" alt="" hidden referrerpolicy="no-referrer">
+            <div class="server-title">
+              <strong id="server-name"></strong>
+              <span id="server-origin"></span>
+            </div>
+            <span class="reg-pill" id="server-registration"></span>
+          </div>
+          <p class="server-desc" id="server-desc" hidden></p>
+          <p class="server-announcement" id="server-announcement" hidden></p>
+          <div class="server-meta" id="server-meta" hidden></div>
+          <div class="preview-actions">
+            <button type="button" class="primary-btn compact" id="enter-btn">
+              <span class="spinner" aria-hidden="true"></span>
+              <span id="enter-label">进入 Hearth</span>
+              <svg class="btn-arrow" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true">
+                <path d="M5 12h13M12.5 5.8L18.7 12l-6.2 6.2" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </button>
+            <button type="button" class="text-btn" id="change-btn">换个地址</button>
+          </div>
+        </section>
+
+        <section class="recents" id="recents" hidden aria-label="最近连接">
+          <div class="recents-head">
+            <h3>最近连接</h3>
+            <button type="button" id="clear-recents-btn" class="text-btn subtle">清空记录</button>
+          </div>
+          <div class="recent-list" id="recent-list"></div>
+        </section>
+
+        <p class="privacy-note">
+          <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
+            <rect x="5.2" y="10.2" width="13.6" height="9.6" rx="2.4" fill="none" stroke="currentColor" stroke-width="1.7"/>
+            <path d="M8.4 10V7.8a3.6 3.6 0 017.2 0V10" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+          </svg>
+          <span>地址只保存在这台设备，不会发送到其他地方。</span>
+        </p>
+      </div>
+    </section>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>

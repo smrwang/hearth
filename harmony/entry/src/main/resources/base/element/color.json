@@ -1,0 +1,24 @@
+{
+  "color": [
+    {
+      "name": "start_window_background",
+      "value": "#FFF9F5"
+    },
+    {
+      "name": "brand_red",
+      "value": "#E8453C"
+    },
+    {
+      "name": "brand_orange",
+      "value": "#FF8A5C"
+    },
+    {
+      "name": "ink",
+      "value": "#241C1A"
+    },
+    {
+      "name": "muted",
+      "value": "#756A66"
+    }
+  ]
+}

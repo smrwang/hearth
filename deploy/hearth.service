@@ -1,0 +1,23 @@
+[Unit]
+Description=Hearth self-hosted server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=hearth
+Group=hearth
+WorkingDirectory=/srv/hearth
+EnvironmentFile=/srv/hearth/hearth.env
+ExecStart=/srv/hearth/hearth
+Restart=always
+RestartSec=3
+LimitNOFILE=65536
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/srv/hearth
+
+[Install]
+WantedBy=multi-user.target

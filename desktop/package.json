@@ -1,0 +1,16 @@
+{
+  "name": "hearth-desktop",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Hearth desktop shell (Tauri 2) — connect to any self-hosted Hearth server",
+  "scripts": {
+    "tauri": "tauri",
+    "dev": "tauri dev",
+    "build:linux": "tauri build --bundles deb",
+    "build:win": "tauri build --bundles nsis"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2"
+  }
+}

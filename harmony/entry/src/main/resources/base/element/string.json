@@ -1,0 +1,24 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "Hearth 社区客户端外壳"
+    },
+    {
+      "name": "ability_desc",
+      "value": "连接 Hearth 站点并加载其 Web 应用"
+    },
+    {
+      "name": "ability_label",
+      "value": "Hearth"
+    },
+    {
+      "name": "camera_reason",
+      "value": "用于扫描 Hearth 连接二维码，以及站点内的视频通话与拍照"
+    },
+    {
+      "name": "microphone_reason",
+      "value": "用于站点内的语音和视频通话"
+    }
+  ]
+}

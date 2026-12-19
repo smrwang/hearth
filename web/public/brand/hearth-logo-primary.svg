@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 560" width="1600" height="560">
+  <defs>
+    <linearGradient id="bgH" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FF9B5C"/><stop offset="1" stop-color="#E8453C"/>
+    </linearGradient>
+    <linearGradient id="flameH" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFB258"/><stop offset="1" stop-color="#E8453C"/>
+    </linearGradient>
+  </defs>
+  <g transform="translate(80 80) scale(0.390625)">
+    <rect x="0" y="0" width="1024" height="1024" rx="232" fill="url(#bgH)"/>
+    <rect x="212" y="250" width="600" height="418" rx="128" fill="#FFFFFF"/>
+    <polygon points="318,610 318,800 344,786 486,664" fill="#FFFFFF"/>
+    <path fill="url(#flameH)" d="M512 352 C512 430 596 452 596 540 C596 596 560 632 512 632 C464 632 428 596 428 540 C428 494 456 466 476 436 C486 464 498 474 510 480 C514 436 512 396 512 352 Z"/>
+  </g>
+  <text x="560" y="316" font-family="'Noto Sans SC','Noto Sans',Arial,sans-serif" font-size="196" font-weight="700" fill="#0F172A">Hearth</text>
+  <text x="566" y="372" font-family="'Noto Sans SC','Noto Sans',Arial,sans-serif" font-size="46" fill="#64748B" letter-spacing="2">Chat · Community · Projects</text>
+</svg>

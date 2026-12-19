@@ -1,0 +1,26 @@
+services:
+  hearth:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: hearth:latest
+    container_name: hearth
+    restart: unless-stopped
+    environment:
+      HEARTH_ADDR: ":8080"
+      HEARTH_DB: /data/hearth.db
+      HEARTH_DATA: /data/uploads
+      HEARTH_URL: ${HEARTH_URL:-http://localhost:8080}
+      HEARTH_ADMIN_USER: ${HEARTH_ADMIN_USER:-admin}
+      HEARTH_ADMIN_PASSWORD: ${HEARTH_ADMIN_PASSWORD:-admin12345}
+      HEARTH_VERSION: ${HEARTH_VERSION:-0.1.0}
+      HEARTH_SMTP_HOST: ${HEARTH_SMTP_HOST:-}
+      HEARTH_SMTP_PORT: ${HEARTH_SMTP_PORT:-465}
+      HEARTH_SMTP_USER: ${HEARTH_SMTP_USER:-}
+      HEARTH_SMTP_PASSWORD: ${HEARTH_SMTP_PASSWORD:-}
+      HEARTH_SMTP_FROM: ${HEARTH_SMTP_FROM:-}
+      HEARTH_SMTP_TLS: ${HEARTH_SMTP_TLS:-ssl}
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./data:/data
