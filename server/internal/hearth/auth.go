@@ -591,6 +591,11 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, badRequest("invalid_credentials", "请输入账号和密码"))
 		return
 	}
+	if !s.authLimiter.Allow("login:" + clientIP(r) + ":" + login) {
+		w.Header().Set("Retry-After", "60")
+		s.fail(w, r, apiError(http.StatusTooManyRequests, "rate_limited", "登录尝试过于频繁，请稍后再试"))
+		return
+	}
 	var u User
 	var hash string
 	var mustChange int

@@ -5,6 +5,7 @@ import { QueryClient } from '@tanstack/react-query';
 import { PersistQueryClientProvider } from '@tanstack/react-query-persist-client';
 import { App } from './App';
 import { IS_NATIVE_SHELL } from './lib/api';
+import { initTheme } from './lib/theme';
 import { AuthProvider } from './context/AuthContext';
 import { ToastHost } from './components/ToastHost';
 import {
@@ -14,6 +15,8 @@ import {
   shouldDehydrateQuery,
 } from './lib/queryPersister';
 import './styles.css';
+
+initTheme();
 
 const queryClient = new QueryClient({
   defaultOptions: {

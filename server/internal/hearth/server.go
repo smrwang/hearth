@@ -53,6 +53,7 @@ type Server struct {
 	db          *sql.DB
 	hub         *hub
 	limiter     *rateLimiter
+	authLimiter *rateLimiter
 	mux         *http.ServeMux
 	publicURL   string
 	staticFS    fs.FS
@@ -158,6 +159,8 @@ func New(cfg Config) (*Server, error) {
 
 	s.hub = newHub()
 	s.limiter = newRateLimiter(30, 1)
+	// Credential endpoints get a stricter bucket: five attempts per five minutes.
+	s.authLimiter = newRateLimiter(5, 1.0/60.0)
 	s.routes()
 	return s, nil
 }
@@ -179,6 +182,7 @@ func (s *Server) Handler() http.Handler {
 	h = s.recoverMiddleware(h)
 	h = s.logMiddleware(h)
 	h = s.corsMiddleware(h)
+	h = s.securityHeadersMiddleware(h)
 	return h
 }
 
@@ -500,6 +504,15 @@ func (s *Server) logMiddleware(next http.Handler) http.Handler {
 		}
 		// Log path only (never query strings: WS and embed URLs can carry tokens) and no bodies.
 		s.logger.Printf("%s %s %d %s", r.Method, r.URL.Path, status, time.Since(start).Round(time.Millisecond))
+	})
+}
+
+func (s *Server) securityHeadersMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
+		w.Header().Del("Server")
+		next.ServeHTTP(w, r)
 	})
 }
 

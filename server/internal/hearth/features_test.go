@@ -473,3 +473,33 @@ func TestAdminBackupPermissionAndFile(t *testing.T) {
 		t.Fatalf("backup is not sqlite: %q", head)
 	}
 }
+
+func TestSecurityHeaders(t *testing.T) {
+	api := newTestAPI(t)
+	req, err := http.NewRequest("GET", api.base+"/api/v1/healthz", nil)
+	if err != nil {
+		t.Fatalf("request: %v", err)
+	}
+	resp, err := api.http.Do(req)
+	if err != nil {
+		t.Fatalf("request: %v", err)
+	}
+	defer resp.Body.Close()
+	if got := resp.Header.Get("X-Content-Type-Options"); got != "nosniff" {
+		t.Fatalf("X-Content-Type-Options = %q", got)
+	}
+	if got := resp.Header.Get("Referrer-Policy"); got != "strict-origin-when-cross-origin" {
+		t.Fatalf("Referrer-Policy = %q", got)
+	}
+	if got := resp.Header.Get("Server"); got != "" {
+		t.Fatalf("Server header leaked: %q", got)
+	}
+}
+
+func TestLoginRateLimitByIPAndUsername(t *testing.T) {
+	api := newTestAPI(t)
+	for i := 0; i < 5; i++ {
+		api.expect("POST", "/api/v1/auth/login", map[string]any{"login": "rate-limit-user", "password": "wrong"}, "", http.StatusUnauthorized)
+	}
+	api.expect("POST", "/api/v1/auth/login", map[string]any{"login": "rate-limit-user", "password": "wrong"}, "", http.StatusTooManyRequests)
+}

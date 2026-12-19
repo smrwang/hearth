@@ -860,7 +860,7 @@ func (s *Server) handleDeleteGroup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.hub != nil {
-		s.hub.broadcastToUsers(ids, "group.updated", map[string]any{"groupId": groupID})
+		s.hub.broadcastToUsers(ids, "group.deleted", map[string]any{"groupId": groupID, "conversationId": convID})
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -1034,6 +1034,9 @@ func (s *Server) handleRemoveGroupMember(w http.ResponseWriter, r *http.Request)
 	}
 	if ids, err := s.conversationParticipantIDs(convID); err == nil && s.hub != nil {
 		s.hub.broadcastToUsers(ids, "group.updated", map[string]any{"groupId": groupID})
+	}
+	if s.hub != nil {
+		s.hub.broadcastToUsers([]int64{targetID}, "member.removed", map[string]any{"groupId": groupID, "conversationId": convID, "userId": targetID})
 	}
 	if banReq.Ban {
 		s.broadcastGroupMemberUpdated(groupID, targetID, "")

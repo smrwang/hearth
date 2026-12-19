@@ -381,6 +381,7 @@ export function ChatPage() {
   const conversation = conversationQuery.data?.conversation || listConversation;
   const detail = conversationQuery.data;
   const isGroup = conversation?.kind === 'group';
+  const missingConversation = conversationQuery.isError && conversationQuery.error instanceof ApiError && conversationQuery.error.status === 404;
   const groupId = detail?.group?.id ?? conversation?.groupId;
   const peer = isGroup ? undefined : detail?.participants.find((item) => item.id !== currentUser.id);
   const canModerate =
@@ -1044,15 +1045,17 @@ export function ChatPage() {
       </aside>
 
       <section className={cx('chat-thread-pane', isMobile && activeId === null && 'is-hidden')}>
-        {activeId === null || (!conversation && conversationQuery.isLoading) ? (
+        {activeId === null || missingConversation || (!conversation && conversationQuery.isLoading) ? (
           <div className="chat-empty-panel">
             <EmptyState
               icon="chat"
-              title={activeId === null ? '选择一个对话开始聊天' : '正在打开对话…'}
+              title={activeId === null ? '选择一个对话开始聊天' : missingConversation ? '会话已不存在' : '正在打开对话…'}
               description={
                 activeId === null
                   ? '在左侧选择会话，或发起新的私聊与群聊。'
-                  : '正在读取会话信息，请稍候。'
+                  : missingConversation
+                    ? '这个群聊可能已被解散，或者你已经不再是成员。'
+                    : '正在读取会话信息，请稍候。'
               }
               action={
                 activeId === null ? (
@@ -1066,13 +1069,28 @@ export function ChatPage() {
                       </Button>
                     )}
                   </div>
+                ) : missingConversation ? (
+                  <Button variant="primary" onClick={() => navigate('/chat', { replace: true })}>
+                    返回消息列表
+                  </Button>
                 ) : undefined
               }
             />
           </div>
         ) : !conversation ? (
           <div className="chat-thread-state">
-            {conversationQuery.isError ? (
+            {conversationQuery.isError && conversationQuery.error instanceof ApiError && conversationQuery.error.status === 404 ? (
+              <EmptyState
+                icon="chat"
+                title="会话已不存在"
+                description="这个群聊可能已被解散，或者你已经不再是成员。"
+                action={
+                  <Button variant="primary" onClick={() => navigate('/chat', { replace: true })}>
+                    返回消息列表
+                  </Button>
+                }
+              />
+            ) : conversationQuery.isError ? (
               <ErrorState
                 error={conversationQuery.error}
                 onRetry={() => void conversationQuery.refetch()}

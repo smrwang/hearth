@@ -244,6 +244,11 @@ func (s *Server) handleRequestEmailCode(w http.ResponseWriter, r *http.Request) 
 		s.fail(w, r, badRequest("invalid_email", "邮箱格式不正确"))
 		return
 	}
+	if !s.authLimiter.Allow("email-code:" + clientIP(r) + ":" + email) {
+		w.Header().Set("Retry-After", "60")
+		s.fail(w, r, apiError(http.StatusTooManyRequests, "rate_limited", "验证码请求过于频繁，请稍后再试"))
+		return
+	}
 	if purpose != emailPurposeRegister && purpose != emailPurposeReset {
 		s.fail(w, r, badRequest("invalid_purpose", "验证码用途无效"))
 		return
@@ -430,6 +435,11 @@ func (s *Server) handleResetPassword(w http.ResponseWriter, r *http.Request) {
 	email := normalizeEmail(req.Email)
 	if !validEmail(email) {
 		s.fail(w, r, badRequest("invalid_email", "邮箱格式不正确"))
+		return
+	}
+	if !s.authLimiter.Allow("password-reset:" + clientIP(r) + ":" + email) {
+		w.Header().Set("Retry-After", "60")
+		s.fail(w, r, apiError(http.StatusTooManyRequests, "rate_limited", "重置密码请求过于频繁，请稍后再试"))
 		return
 	}
 	if err := validatePassword(req.Password); err != nil {

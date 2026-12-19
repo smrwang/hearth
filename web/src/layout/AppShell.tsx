@@ -304,6 +304,19 @@ export function AppShell() {
         case 'member.updated':
           invalidate(['group']);
           break;
+        case 'group.deleted':
+        case 'member.removed': {
+          const data = message.data as { groupId?: number; conversationId?: number } | undefined;
+          invalidate(['conversations']);
+          invalidate(['groups']);
+          invalidate(['group']);
+          const currentId = new URLSearchParams(location.search).get('c');
+          if (location.pathname === '/chat' && data?.conversationId && currentId === String(data.conversationId)) {
+            toast(message.type === 'group.deleted' ? '群聊已解散，已退出当前会话。' : '你已被移出该群聊。', 'info');
+            navigateRef.current('/chat', { replace: true });
+          }
+          break;
+        }
         case 'conversation.created':
           invalidate(['conversations']);
           break;
@@ -341,7 +354,7 @@ export function AppShell() {
           break;
       }
     },
-    [notifyUser, queryClient, rememberNotificationId],
+    [notifyUser, queryClient, rememberNotificationId, location],
   );
 
   const handlerRef = useRef(handleSocketMessage);

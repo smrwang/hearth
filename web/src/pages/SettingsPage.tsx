@@ -10,9 +10,10 @@ import { Avatar } from '../components/Avatar';
 import { AvatarCropper } from '../components/AvatarCropper';
 import { Button } from '../components/Button';
 import { useConfirm } from '../components/ConfirmProvider';
-import { FormField, Switch } from '../components/FormField';
+import { FormField, Segmented, Switch } from '../components/FormField';
 import { Icon } from '../components/Icon';
 import { ErrorState, LoadingState } from '../components/States';
+import { readThemePreference, setThemePreference, type ThemePreference } from '../lib/theme';
 
 const PREF_LABELS: Array<{ key: keyof NotificationPrefs; label: string; description: string }> = [
   { key: 'mentions', label: '提及我的消息', description: '有人在消息或回复中提到我时通知我。' },
@@ -76,6 +77,7 @@ export function SettingsPage() {
 
   const [prefsSaving, setPrefsSaving] = useState<keyof NotificationPrefs | null>(null);
   const [logoutBusy, setLogoutBusy] = useState(false);
+  const [themePreference, setThemePreferenceState] = useState<ThemePreference>(() => readThemePreference());
 
   const prefsQuery = useQuery<NotificationPrefs>({
     queryKey: ['me', 'preferences'],
@@ -155,6 +157,11 @@ export function SettingsPage() {
     } finally {
       setPrefsSaving(null);
     }
+  }
+
+  function changeTheme(next: ThemePreference) {
+    setThemePreferenceState(next);
+    setThemePreference(next);
   }
 
   async function handleLogout() {
@@ -299,6 +306,22 @@ export function SettingsPage() {
         </section>
 
         <div className="settings-side-column">
+          <section className="panel settings-appearance-panel">
+            <div className="section-heading">
+              <h2>外观</h2>
+            </div>
+            <Segmented<ThemePreference>
+              value={themePreference}
+              onChange={changeTheme}
+              options={[
+                { value: 'system', label: '跟随系统' },
+                { value: 'light', label: '浅色' },
+                { value: 'dark', label: '深色' },
+              ]}
+            />
+            <p className="muted-text">切换立即生效，并保存在当前设备。</p>
+          </section>
+
           <section className="panel settings-preferences-panel">
             <div className="section-heading">
               <h2>通知偏好</h2>

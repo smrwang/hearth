@@ -188,3 +188,11 @@ cd harmony && hvigorw --mode module -p module=entry@default -p product=default -
 - **自动化检查**：`go vet ./...`、`go test ./...` 通过（22 个 Go 测试）；`scripts/smoke.sh` 128 PASS / 0 FAIL；`cd web && npm run build` 通过；Android/HarmonyOS 0.2.8 构建通过。
 - **浏览器回归**：1440×900 下检查项目流程图/列表/文档、群面板默认设置、反馈模板、管理仪表盘；390×844 下检查项目页与导航，无横向溢出、console error 与 pageerror 为 0。
 - **脱敏自查**：新提交只包含通用示例与测试数据，未新增个人域名、IP、账号、路径或密钥；按既有扫描正则复查结果 0 行（示例占位与测试默认密码除外）。
+
+### 验证记录（2026-12-19，体验与安全）
+
+- **会话退出体验**：访问已解散/不存在的会话时显示“会话已不存在”友好页和“返回消息列表”按钮；群解散广播 `group.deleted`、成员移除向目标用户广播 `member.removed`，前端收到后自动退出当前会话界面。
+- **深色模式**：新增 `[data-theme='dark']` 变量集，设置页提供跟随系统/浅色/深色切换并通过 localStorage 持久化；启动前同步主题避免首屏闪白，切换时同步更新 `meta[name="theme-color"]`（浅色 `#F6F3F0` / 深色 `#171312`）；组件样式的硬编码色值已迁移为 CSS 变量。
+- **登录限流**：login、email-code、password reset 在原有 IP 限流之外增加 IP+账号/邮箱维度令牌桶（5 次/5 分钟），超限返回 429 和 `Retry-After`。
+- **安全响应头**：全局返回 `X-Content-Type-Options: nosniff`、`Referrer-Policy: strict-origin-when-cross-origin`，并移除 `Server` 指纹响应头。
+- **自动化检查**：`go vet ./...`、`go test ./...` 通过（24 个 Go 测试）；`cd web && npm run build` 通过；浏览器验证深色/浅色切换、持久化、theme-color、404 友好页与默认主题渲染。
