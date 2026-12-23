@@ -433,16 +433,17 @@ export function AppShell() {
     </span>
   );
 
-  const moreActive = !['/chat', '/feedback', '/projects', '/notifications'].some(
-    (prefix) => location.pathname === prefix || location.pathname.startsWith(`${prefix}/`),
-  );
-
   const bottomTabs = [
     { to: '/chat', label: '消息', icon: 'chat', badge: chatUnread },
     { to: '/feedback', label: '反馈', icon: 'feedback', badge: 0 },
-    ...(isStaff ? [{ to: '/projects', label: '协作', icon: 'projects', badge: 0 }] : []),
-    { to: '/notifications', label: '消息中心', icon: 'bell', badge: notificationUnread },
+    { to: '/notifications', label: '通知', icon: 'bell', badge: notificationUnread },
   ];
+  const bottomRoutes = bottomTabs.map((tab) => tab.to);
+  const moreActive = !bottomRoutes.some(
+    (prefix) => location.pathname === prefix || location.pathname.startsWith(`${prefix}/`),
+  );
+  const drawerPrimaryNav = primaryNav.filter((item) => !bottomRoutes.includes(item.to));
+  const drawerToolNav = toolNav.filter((item) => item.to !== '/settings');
 
   const mobileDrawer = (
     <Drawer
@@ -498,9 +499,9 @@ export function AppShell() {
     >
       <div className="mobile-drawer-server">{serverBlock}</div>
       <div className="mobile-drawer-section-label">浏览</div>
-      <nav className="mobile-drawer-nav">{primaryNav.map((item) => renderNavLink(item, () => setDrawerOpen(false)))}</nav>
+      <nav className="mobile-drawer-nav">{drawerPrimaryNav.map((item) => renderNavLink(item, () => setDrawerOpen(false)))}</nav>
       <div className="mobile-drawer-section-label">连接</div>
-      <nav className="mobile-drawer-nav">{toolNav.map((item) => renderNavLink(item, () => setDrawerOpen(false)))}</nav>
+      <nav className="mobile-drawer-nav">{drawerToolNav.map((item) => renderNavLink(item, () => setDrawerOpen(false)))}</nav>
       {adminNav.length > 0 && (
         <>
           <div className="mobile-drawer-section-label">管理</div>

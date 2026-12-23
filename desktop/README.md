@@ -83,7 +83,7 @@ cargo build --release
 产物（文件名以构建机版本为准）：
 
 - `desktop/src-tauri/target/release/hearth-desktop`
-- `desktop/src-tauri/target/release/bundle/deb/Hearth_0.1.0_amd64.deb`
+- `desktop/src-tauri/target/release/bundle/deb/Hearth_0.3.0_amd64.deb`
 - `desktop/dist/` 下是 `scripts/build-linux.sh` 从上面复制出的最终交付文件。
 
 ### 网络说明
@@ -103,7 +103,7 @@ cargo build --release
    npm run build:win
    ```
 
-3. 预期产物：`desktop\src-tauri\target\release\hearth-desktop.exe` 和 `desktop\src-tauri\target\release\bundle\nsis\Hearth_0.1.0_x64-setup.exe`（NSIS 由 Tauri bundler 下载工具生成；未做代码签名）。
+3. 预期产物：`desktop\src-tauri\target\release\hearth-desktop.exe` 和 `desktop\src-tauri\target\release\bundle\nsis\Hearth_0.3.0_x64-setup.exe`（NSIS 由 Tauri bundler 下载工具生成；未做代码签名）。
 
 `npm run build:win` 只请求 NSIS target，不请求 MSI。Windows 上 `.deb` 脚本不适用。
 

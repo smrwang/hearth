@@ -359,11 +359,23 @@ func (s *Server) handleDeleteAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	if _, err := tx.Exec(`UPDATE users SET status = 'disabled' WHERE id = ?`, id); err != nil {
+	if _, err := tx.Exec(`UPDATE users SET status = 'deleted' WHERE id = ?`, id); err != nil {
 		s.fail(w, r, err)
 		return
 	}
 	if _, err := tx.Exec(`DELETE FROM agent_tokens WHERE agent_id = ?`, id); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if _, err := tx.Exec(`DELETE FROM agent_profiles WHERE user_id = ?`, id); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if _, err := tx.Exec(`DELETE FROM access_tokens WHERE user_id = ?`, id); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if _, err := tx.Exec(`DELETE FROM refresh_tokens WHERE user_id = ?`, id); err != nil {
 		s.fail(w, r, err)
 		return
 	}

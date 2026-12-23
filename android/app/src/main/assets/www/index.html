@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#141824" />
+    <meta name="theme-color" content="#F6F3F0" />
     <meta
       name="description"
       content="Hearth — Chat · Community · Projects。开源自托管的社区、即时通讯与研发协作平台。"
@@ -12,9 +12,22 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="Hearth" />
     <link rel="icon" type="image/svg+xml" href="./brand/hearth-icon.svg" />
+    <script>
+      (function () {
+        try {
+          var pref = localStorage.getItem('hearth:theme') || 'system';
+          var dark = pref === 'dark' || (pref === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+          var theme = dark ? 'dark' : 'light';
+          document.documentElement.dataset.theme = theme;
+          document.documentElement.style.colorScheme = theme;
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute('content', dark ? '#171312' : '#F6F3F0');
+        } catch (error) {}
+      })();
+    </script>
     <title>Hearth · Chat · Community · Projects</title>
-    <script type="module" crossorigin src="./assets/index-DgptQfRT.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-pb4kf9sA.css">
+    <script type="module" crossorigin src="./assets/index-BokDq_CX.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-BM1M07Mz.css">
   </head>
   <body>
     <div id="root"></div>

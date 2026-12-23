@@ -1,1 +1,0 @@
-import{ac as s}from"./index-D7h_7ap-.js";function c(n){const e=n.themeVariables,o=new Set;if(typeof e!="object"||e===null)return o;for(const[r,t]of Object.entries(e))typeof t=="string"&&s(t)!==void 0&&o.add(r);return o}export{c as a};

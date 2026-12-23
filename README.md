@@ -106,7 +106,7 @@ Web 登录后进入**机器人**：创建机器人 → 生成令牌（选 delega
 
 ## 客户端下载
 
-登录页右上角与登录后的顶栏都有 **下载客户端** 按钮；未登录、已登录都可在同一个弹层里下载全部平台，无需先创建账号。移动端与 Web 静态包发布在 [Hearth 客户端 Release · clients-0.2.8](https://github.com/smrwang/hearth/releases/tag/clients-0.2.8)。
+登录页右上角与登录后的顶栏都有 **下载客户端** 按钮；未登录、已登录都可在同一个弹层里下载全部平台，无需先创建账号。移动端与 Web 静态包发布在 [Hearth 客户端 Release · clients-0.3.0](https://github.com/smrwang/hearth/releases/tag/clients-0.3.0)。
 
 - Android / HarmonyOS NEXT / Windows / Linux / Web 静态包
 
@@ -115,10 +115,10 @@ Web 登录后进入**机器人**：创建机器人 → 生成令牌（选 delega
 | 客户端 | 产物 | 连接方式 | 说明 |
 |---|---|---|---|
 | Web | 内嵌于服务端 | 打开服务器 URL | 全功能，桌面与手机宽度自适应 |
-| Android | [Hearth-Android-0.2.8.apk](https://github.com/smrwang/hearth/releases/download/clients-0.2.8/Hearth-Android-0.2.8.apk) | 扫码 / 手输地址 | minSdk 26 / target 34；内置 SPA；release 变体使用本地 debug 签名 |
-| HarmonyOS NEXT | [Hearth-HarmonyOS-0.2.8.hap](https://github.com/smrwang/hearth/releases/download/clients-0.2.8/Hearth-HarmonyOS-0.2.8.hap) | Scan Kit 扫码 / 手输地址 | API 12 兼容目标；内置 SPA；自签测试证书；后台推送未接入 |
-| 桌面（Linux） | 从 `desktop/` 源码构建 | 手输地址 / 粘贴 `hearth://connect?...` | Tauri 2；WebKitGTK；预编译产物不纳入仓库 |
-| 桌面（Windows） | 通过 GitHub Actions 或 Windows 环境构建 | 同上 | 构建配置见 `.github/workflows/ci.yml` |
+| Android | [Hearth-Android-0.3.0.apk](https://github.com/smrwang/hearth/releases/download/clients-0.3.0/Hearth-Android-0.3.0.apk) | 扫码 / 手输地址 | minSdk 26 / target 34；内置 SPA；release 变体使用本地 debug 签名 |
+| HarmonyOS NEXT | [Hearth-HarmonyOS-0.3.0.hap](https://github.com/smrwang/hearth/releases/download/clients-0.3.0/Hearth-HarmonyOS-0.3.0.hap) | Scan Kit 扫码 / 手输地址 | API 12 兼容目标；内置 SPA；自签测试证书；后台推送未接入 |
+| 桌面（Linux） | [Hearth-Linux-0.3.0-amd64.deb](https://github.com/smrwang/hearth/releases/download/clients-0.3.0/Hearth-Linux-0.3.0-amd64.deb) / [可执行文件](https://github.com/smrwang/hearth/releases/download/clients-0.3.0/Hearth-Linux-0.3.0-x86_64) | 手输地址 / 粘贴 `hearth://connect?...` | Tauri 2；WebKitGTK |
+| 桌面（Windows） | [Hearth-Windows-0.3.0-x64-setup.exe](https://github.com/smrwang/hearth/releases/download/clients-0.3.0/Hearth-Windows-0.3.0-x64-setup.exe) | 手输地址 / 粘贴 `hearth://connect?...` | Tauri 2；NSIS 安装包 |
 
 所有外壳识别统一连接串：`hearth://connect?u=<urlencoded server url>`，以及服务器 `/embed/connect` 页面与连接二维码。二维码只用于把手机 App 连接到当前服务器，不携带邀请码；登录页、下载客户端弹窗和管理后台都可获取二维码。外壳向 Web 暴露 `window.hearthShell.notify(title, body, link)` 与 `window.hearthShell.switchServer()`；Web 在页面隐藏时调用它发本地系统通知。
 
@@ -210,3 +210,16 @@ cd harmony && hvigorw --mode module -p module=entry@default -p product=default -
 - **账号注销**：已注销账号从管理员用户列表、用户搜索、群成员和项目成员列表隐藏；历史内容仍保留并匿名显示。
 - **邀请码**：过期邀请码在列表读取时自动删除；管理员删除邀请码改为硬删除，并修复邀请码创建人信息查询导致的数据库连接阻塞。
 - **自动化检查**：`go test ./...` 通过（27 个 Go 测试）；`cd web && npm run build` 通过。
+
+### 验证记录（2026-12-23，机器人账号删除）
+
+- **机器人删除**：删除机器人时将其对应账号标记为注销，并清理 `agent_profiles`、`agent_tokens`、access/refresh token；不再只把账号设为禁用。
+- **管理员权限**：管理员可以在用户管理中删除机器人账号；后台删除接口允许 `kind=agent`，机器人账号随后从用户列表、搜索、群成员和项目成员中隐藏。
+- **自动化检查**：`go test ./...` 通过（28 个 Go 测试）；`cd web && npm run build` 通过。
+
+### 验证记录（2026-12-23，0.3.0 客户端与移动端布局）
+
+- **移动端导航**：底部导航收敛为消息 / 反馈 / 通知 / 更多四项（标题“通知”），更多抽屉移除消息、反馈、通知等重复入口和重复的设置入口；当前页面所属分组通过“更多”高亮。
+- **竖屏布局**：底部导航预留安全区高度，内容区底部留白同步适配；反馈搜索框在手机竖屏独占一行，筛选控件换行排列；390×844 下检查聊天、反馈、项目、通知、群目录、管理后台、机器人、设置、关于页，无横向溢出、无 console/page error。
+- **客户端版本**：Android 版本号 11 / 0.3.0，HarmonyOS 版本号 2000009 / 0.3.0，桌面端 0.3.0；下载面板与 README 链接更新到 `clients-0.3.0`。
+- **构建验证**：`go vet ./...`、`go test ./...` 通过（28 个 Go 测试）；`cd web && npm run build` 通过；Android/HarmonyOS 0.3.0 构建通过；Linux 桌面 0.3.0 `.deb` 与可执行文件构建通过。

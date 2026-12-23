@@ -189,8 +189,8 @@ func (s *Server) handleAdminDeleteUser(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	if target.Kind != "user" {
-		s.fail(w, r, badRequest("invalid_user", "只能注销人类用户账号"))
+	if target.Kind != "user" && target.Kind != "agent" {
+		s.fail(w, r, badRequest("invalid_user", "只能注销用户或机器人账号"))
 		return
 	}
 	if target.ID == p.User.ID {
@@ -218,6 +218,16 @@ func (s *Server) handleAdminDeleteUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
+	if target.Kind == "agent" {
+		if _, err := tx.Exec(`DELETE FROM agent_tokens WHERE agent_id = ?`, target.ID); err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		if _, err := tx.Exec(`DELETE FROM agent_profiles WHERE user_id = ?`, target.ID); err != nil {
+			s.fail(w, r, err)
+			return
+		}
+	}
 	if _, err := tx.Exec(`UPDATE users SET status = 'deleted' WHERE id = ?`, target.ID); err != nil {
 		s.fail(w, r, err)
 		return
@@ -237,7 +247,7 @@ func (s *Server) handleAdminDeleteUser(w http.ResponseWriter, r *http.Request) {
 	if s.hub != nil {
 		s.hub.closeUser(target.ID)
 	}
-	s.addAudit(p.User.ID, "user.delete", strconv.FormatInt(target.ID, 10), "soft-delete")
+	s.addAudit(p.User.ID, "user.delete", strconv.FormatInt(target.ID, 10), "soft-delete "+target.Kind)
 	w.WriteHeader(http.StatusNoContent)
 }
 

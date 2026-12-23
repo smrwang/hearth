@@ -328,6 +328,8 @@ export function FeedbackListPage() {
             placeholder="搜索反馈标题或正文"
             aria-label="搜索反馈"
           />
+        </div>
+        <div className="toolbar-group feedback-filter-group">
           <select
             className="select select-compact"
             value={status}

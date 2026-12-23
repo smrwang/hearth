@@ -585,3 +585,35 @@ func TestPublicEmbedQRHasNoInvite(t *testing.T) {
 	}
 	api.expect("GET", "/api/v1/embed/qr.png", nil, "", http.StatusOK)
 }
+
+func TestAgentDeletionRemovesAccountAndAdminCanDelete(t *testing.T) {
+	api := newTestAPI(t)
+	adminTok := api.token(api.admin)
+	_, ownerTok := api.register("agent-owner", "agent-pass-123")
+	// Owner deletes its bot through the normal Agent endpoint.
+	agent := api.expect("POST", "/api/v1/agents", map[string]any{"displayName": "Delete Me Bot"}, ownerTok, http.StatusCreated)
+	agentID := idOf(agent["id"])
+	api.expect("DELETE", fmt.Sprintf("/api/v1/agents/%d", agentID), nil, ownerTok, http.StatusNoContent)
+	var status string
+	var tokens, profiles int
+	if err := api.srv.db.QueryRow(`SELECT status FROM users WHERE id = ?`, agentID).Scan(&status); err != nil {
+		t.Fatalf("read deleted agent user: %v", err)
+	}
+	_ = api.srv.db.QueryRow(`SELECT COUNT(*) FROM agent_tokens WHERE agent_id = ?`, agentID).Scan(&tokens)
+	_ = api.srv.db.QueryRow(`SELECT COUNT(*) FROM agent_profiles WHERE user_id = ?`, agentID).Scan(&profiles)
+	if status != "deleted" || tokens != 0 || profiles != 0 {
+		t.Fatalf("agent cleanup failed: status=%q tokens=%d profiles=%d", status, tokens, profiles)
+	}
+	// Admin can delete a bot account from the admin user list as well.
+	agent2 := api.expect("POST", "/api/v1/agents", map[string]any{"displayName": "Admin Delete Bot"}, ownerTok, http.StatusCreated)
+	agent2ID := idOf(agent2["id"])
+	api.expect("DELETE", fmt.Sprintf("/api/v1/admin/users/%d", agent2ID), nil, adminTok, http.StatusNoContent)
+	_ = api.srv.db.QueryRow(`SELECT status FROM users WHERE id = ?`, agent2ID).Scan(&status)
+	if status != "deleted" {
+		t.Fatalf("admin agent delete status = %q", status)
+	}
+	listed := api.expect("GET", "/api/v1/admin/users?q="+str(agent2["username"]), nil, adminTok, http.StatusOK)
+	if listHasID(listed, agent2ID) {
+		t.Fatalf("deleted bot still listed: %v", listed)
+	}
+}

@@ -1,6 +1,6 @@
 [package]
 name = "hearth-desktop"
-version = "0.1.0"
+version = "0.3.0"
 description = "Hearth desktop shell — connect to any self-hosted Hearth server"
 authors = ["Hearth contributors"]
 license = "Apache-2.0"

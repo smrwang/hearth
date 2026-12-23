@@ -448,7 +448,7 @@ export function AgentsPage() {
   async function deleteAgent(agent: AgentAccount) {
     const confirmed = await confirm({
       title: '删除 Agent',
-      message: `确认删除 Agent「${agent.displayName || agent.username}」？删除后该账号将被禁用，所有令牌也会被撤销。`,
+      message: `确认删除 Agent「${agent.displayName || agent.username}」？删除后该机器人账号会被注销并从列表中隐藏，所有令牌也会被撤销。`,
       confirmText: '删除 Agent',
       danger: true,
     });

@@ -875,8 +875,10 @@ function AdminUsersTab() {
 
   async function deleteUser(target: User) {
     const confirmed = await confirm({
-      title: '注销用户',
-      message: `确认注销「${target.displayName || target.username}」？账号会从用户列表与成员列表隐藏，历史消息、反馈和帖子保留。`,
+      title: target.kind === 'agent' ? '删除机器人账号' : '注销用户',
+      message: target.kind === 'agent'
+        ? `确认删除机器人「${target.displayName || target.username}」？机器人账号会从用户列表隐藏，所有令牌会被撤销，历史内容保留。`
+        : `确认注销「${target.displayName || target.username}」？账号会从用户列表与成员列表隐藏，历史消息、反馈和帖子保留。`,
       confirmText: '注销',
       danger: true,
     });
@@ -884,7 +886,7 @@ function AdminUsersTab() {
     setDeletingId(target.id);
     try {
       await api.delete(`/admin/users/${target.id}`);
-      toast('用户已注销', 'success');
+      toast(target.kind === 'agent' ? '机器人账号已删除' : '用户已注销', 'success');
       void queryClient.invalidateQueries({ queryKey: ['admin', 'users'] });
       void queryClient.invalidateQueries({ queryKey: ['admin', 'stats'] });
     } catch (deleteError) {
@@ -962,7 +964,7 @@ function AdminUsersTab() {
                           编辑
                         </Button>
                       )}
-                      {user.kind === 'user' && user.id !== currentUser?.id && user.status !== 'deleted' && (
+                      {(user.kind === 'user' || user.kind === 'agent') && user.id !== currentUser?.id && user.status !== 'deleted' && (
                         <Button
                           variant="ghost"
                           size="sm"
