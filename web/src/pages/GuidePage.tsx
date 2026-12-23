@@ -215,7 +215,7 @@ curl -fsS https://hearth.example.com/api/v1/healthz`}</CodeBlock>
           </div>
           <div className="guide-check-card">
             <strong>二维码与 Agent</strong>
-            <p>在管理后台刷新嵌入连接页二维码；MCP 地址应变为 <code>https://域名/mcp</code>。</p>
+            <p>在登录页或下载客户端弹窗扫码确认能连接当前服务器；MCP 地址应变为 <code>https://域名/mcp</code>。</p>
           </div>
         </div>
         <p className="guide-tip">
@@ -282,7 +282,7 @@ curl -fsS https://hearth.example.com/api/v1/healthz`}</CodeBlock>
 
       <GuideSection number="07" title="回到 Hearth 检查最后一步">
         <p>
-          域名接通后，刷新管理后台的嵌入连接页和二维码，确认它们都指向新域名；旧二维码里写死的还是旧地址。
+          域名接通后，打开登录页或下载客户端弹窗，确认二维码和连接信息都指向新域名；旧二维码里写死的还是旧地址。
         </p>
         <div className="guide-link-row">
           <Link to="/admin">打开管理后台</Link>

@@ -50,7 +50,7 @@ func (s *Server) projectRole(projectID, userID int64) (string, error) {
 }
 
 func (s *Server) projectMemberIDs(projectID int64) []int64 {
-	rows, err := s.db.Query(`SELECT user_id FROM project_members WHERE project_id = ? ORDER BY user_id`, projectID)
+	rows, err := s.db.Query(`SELECT pm.user_id FROM project_members pm JOIN users u ON u.id = pm.user_id WHERE pm.project_id = ? AND u.status <> 'deleted' ORDER BY pm.user_id`, projectID)
 	if err != nil {
 		return nil
 	}
@@ -101,7 +101,7 @@ func (s *Server) projectForViewer(projectID, viewerID int64) (Project, error) {
 		roleCopy := role
 		p.Role = &roleCopy
 	}
-	_ = s.db.QueryRow(`SELECT COUNT(*) FROM project_members WHERE project_id = ?`, projectID).Scan(&p.MemberCount)
+	_ = s.db.QueryRow(`SELECT COUNT(*) FROM project_members pm JOIN users u ON u.id = pm.user_id WHERE pm.project_id = ? AND u.status <> 'deleted'`, projectID).Scan(&p.MemberCount)
 	_ = s.db.QueryRow(`SELECT COUNT(*) FROM tasks WHERE project_id = ?`, projectID).Scan(&p.TotalTasks)
 	_ = s.db.QueryRow(`SELECT COUNT(*) FROM tasks WHERE project_id = ? AND status <> 'done'`, projectID).Scan(&p.OpenTasks)
 	_ = s.db.QueryRow(`SELECT COUNT(*) FROM tasks WHERE project_id = ? AND status = 'done'`, projectID).Scan(&p.DoneTasks)
@@ -137,7 +137,7 @@ func (s *Server) projectDetail(projectID, viewerID int64, viewerIsAdmin bool) (P
 	}
 	detail := ProjectDetail{Project: proj, Members: []ProjectMember{}, Statuses: rec.Statuses, GroupLinks: []ProjectGroupLink{}, MyRole: myRole}
 	rows, err := s.db.Query(`SELECT u.id, u.username, u.display_name, u.avatar, u.kind, u.role, u.status, COALESCE(u.email, ''), u.bio, u.created_at, pm.role
-		FROM project_members pm JOIN users u ON u.id = pm.user_id WHERE pm.project_id = ?
+		FROM project_members pm JOIN users u ON u.id = pm.user_id WHERE pm.project_id = ? AND u.status <> 'deleted'
 		ORDER BY CASE pm.role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END, u.id`, projectID)
 	if err != nil {
 		return ProjectDetail{}, err

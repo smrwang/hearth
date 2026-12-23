@@ -26,22 +26,21 @@ type AgentAccount struct {
 }
 
 type Instance struct {
-	Name               string   `json:"name"`
-	Description        string   `json:"description"`
-	Logo               string   `json:"logo"`
-	URL                string   `json:"url"`
-	Version            string   `json:"version"`
-	Registration       string   `json:"registration"`
-	InviteRequired     bool     `json:"inviteRequired"`
-	EmbedInviteEnabled bool     `json:"embedInviteEnabled"`
-	EmbedAllowOrigins  string   `json:"embedAllowOrigins"`
-	MinClientVersion   string   `json:"minClientVersion"`
-	Features           []string `json:"features"`
-	Announcement       string   `json:"announcement,omitempty"`
-	EmailEnabled       bool     `json:"emailEnabled"`
-	EmailRequired      bool     `json:"emailRequired"`
-	SetupCompleted     bool     `json:"setupCompleted"`
-	FeedbackTemplate   []string `json:"feedbackTemplate,omitempty"`
+	Name              string   `json:"name"`
+	Description       string   `json:"description"`
+	Logo              string   `json:"logo"`
+	URL               string   `json:"url"`
+	Version           string   `json:"version"`
+	Registration      string   `json:"registration"`
+	InviteRequired    bool     `json:"inviteRequired"`
+	EmbedAllowOrigins string   `json:"embedAllowOrigins"`
+	MinClientVersion  string   `json:"minClientVersion"`
+	Features          []string `json:"features"`
+	Announcement      string   `json:"announcement,omitempty"`
+	EmailEnabled      bool     `json:"emailEnabled"`
+	EmailRequired     bool     `json:"emailRequired"`
+	SetupCompleted    bool     `json:"setupCompleted"`
+	FeedbackTemplate  []string `json:"feedbackTemplate,omitempty"`
 }
 
 type SMTPInfo struct {
@@ -357,15 +356,16 @@ type NotificationPrefs struct {
 }
 
 type Invite struct {
-	ID        int64   `json:"id"`
-	Code      string  `json:"code"`
-	MaxUses   int     `json:"maxUses"`
-	UsedCount int     `json:"usedCount"`
-	ExpiresAt *string `json:"expiresAt,omitempty"`
-	CreatedAt string  `json:"createdAt"`
-	Active    bool    `json:"active"`
-	Note      string  `json:"note,omitempty"`
-	CreatedBy *User   `json:"createdBy,omitempty"`
+	ID          int64   `json:"id"`
+	Code        string  `json:"code"`
+	MaxUses     int     `json:"maxUses"`
+	UsedCount   int     `json:"usedCount"`
+	ExpiresAt   *string `json:"expiresAt,omitempty"`
+	CreatedAt   string  `json:"createdAt"`
+	Active      bool    `json:"active"`
+	Note        string  `json:"note,omitempty"`
+	CreatedBy   *User   `json:"createdBy,omitempty"`
+	CreatedByID int64   `json:"-"`
 }
 
 type RegistrationRequest struct {

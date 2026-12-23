@@ -35,7 +35,7 @@ func (s *Server) groupForMember(groupID, viewerID int64) (Group, error) {
 	var allMuted int
 	err := s.db.QueryRow(`SELECT g.id, g.name, g.owner_id, g.announcement, g.conversation_id, g.created_at,
 		g.description, g.avatar, g.discoverable, g.join_policy, g.all_muted, g.welcome_message, gm.role,
-		(SELECT COUNT(*) FROM group_members m WHERE m.group_id = g.id AND m.banned = 0)
+		(SELECT COUNT(*) FROM group_members m JOIN users u ON u.id = m.user_id WHERE m.group_id = g.id AND m.banned = 0 AND u.status <> 'deleted')
 		FROM groups g LEFT JOIN group_members gm ON gm.group_id = g.id AND gm.user_id = ? AND gm.banned = 0 WHERE g.id = ?`, viewerID, groupID).
 		Scan(&g.ID, &g.Name, &g.OwnerID, &g.Announcement, &g.ConversationID, &g.CreatedAt,
 			&g.Description, &g.Avatar, &discoverable, &g.JoinPolicy, &allMuted, &g.WelcomeMessage, &role, &g.MemberCount)
@@ -61,7 +61,7 @@ func (s *Server) groupDetail(groupID, viewerID int64) (GroupDetail, error) {
 		return GroupDetail{}, err
 	}
 	rows, err := s.db.Query(`SELECT u.id, u.username, u.display_name, u.avatar, u.kind, u.role, u.status, COALESCE(u.email, ''), u.bio, u.created_at, gm.role, gm.muted_until
-		FROM group_members gm JOIN users u ON u.id = gm.user_id WHERE gm.group_id = ? AND gm.banned = 0
+		FROM group_members gm JOIN users u ON u.id = gm.user_id WHERE gm.group_id = ? AND gm.banned = 0 AND u.status <> 'deleted'
 		ORDER BY CASE gm.role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END, u.id`, groupID)
 	if err != nil {
 		return GroupDetail{}, err
@@ -91,7 +91,7 @@ func (s *Server) groupDetail(groupID, viewerID int64) (GroupDetail, error) {
 
 func (s *Server) handleListGroups(w http.ResponseWriter, r *http.Request) {
 	p := contextPrincipal(r.Context())
-	rows, err := s.db.Query(`SELECT g.id FROM groups g JOIN group_members gm ON gm.group_id = g.id WHERE gm.user_id = ? AND gm.banned = 0 ORDER BY g.created_at DESC, g.id DESC`, p.User.ID)
+	rows, err := s.db.Query(`SELECT g.id FROM groups g JOIN group_members gm ON gm.group_id = g.id JOIN users u ON u.id = gm.user_id WHERE gm.user_id = ? AND gm.banned = 0 AND u.status <> 'deleted' ORDER BY g.created_at DESC, g.id DESC`, p.User.ID)
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -131,9 +131,9 @@ func (s *Server) groupDirectoryEntry(groupID, viewerID int64) (Group, error) {
 	var allMuted int
 	err := s.db.QueryRow(`SELECT g.id, g.name, g.owner_id, g.announcement, g.conversation_id, g.created_at,
 		g.description, g.avatar, g.discoverable, g.join_policy, g.all_muted, g.welcome_message,
-		(SELECT COUNT(*) FROM group_members m WHERE m.group_id = g.id AND m.banned = 0),
+		(SELECT COUNT(*) FROM group_members m JOIN users u ON u.id = m.user_id WHERE m.group_id = g.id AND m.banned = 0 AND u.status <> 'deleted'),
 		gm.role,
-		(SELECT COUNT(*) FROM group_members m2 WHERE m2.group_id = g.id AND m2.user_id = ? AND m2.banned = 0),
+		(SELECT COUNT(*) FROM group_members m2 JOIN users u2 ON u2.id = m2.user_id WHERE m2.group_id = g.id AND m2.user_id = ? AND m2.banned = 0 AND u2.status <> 'deleted'),
 		(SELECT COUNT(*) FROM group_join_requests r WHERE r.group_id = g.id AND r.user_id = ? AND r.status = 'pending')
 		FROM groups g LEFT JOIN group_members gm ON gm.group_id = g.id AND gm.user_id = ? AND gm.banned = 0
 		WHERE g.id = ? AND g.discoverable = 1`, viewerID, viewerID, viewerID, groupID).
@@ -169,7 +169,7 @@ func (s *Server) handleDiscoverGroups(w http.ResponseWriter, r *http.Request) {
 		query += ` AND (g.name LIKE ? ESCAPE '\' OR g.description LIKE ? ESCAPE '\')`
 		args = append(args, pat, pat)
 	}
-	query += ` ORDER BY (SELECT COUNT(*) FROM group_members m WHERE m.group_id = g.id AND m.banned = 0) DESC, g.id DESC LIMIT 100`
+	query += ` ORDER BY (SELECT COUNT(*) FROM group_members m JOIN users u ON u.id = m.user_id WHERE m.group_id = g.id AND m.banned = 0 AND u.status <> 'deleted') DESC, g.id DESC LIMIT 100`
 	rows, err := s.db.Query(query, args...)
 	if err != nil {
 		s.fail(w, r, err)

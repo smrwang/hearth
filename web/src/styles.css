@@ -2528,3 +2528,14 @@ h1, h2, h3, h4, p { overflow-wrap: break-word; }
 
 .chat-group-info-btn { width: auto; padding: 0 8px; gap: 4px; }
 .chat-group-info-btn .chat-group-settings-label { white-space: nowrap; }
+
+.connect-qr { display: flex; align-items: center; gap: 12px; padding: 12px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel-soft); text-align: left; }
+.connect-qr-image { width: 92px; height: 92px; flex-shrink: 0; padding: 5px; background: var(--c-bg-ffffff); border-radius: 10px; image-rendering: pixelated; }
+.connect-qr-copy strong { display: block; font-size: 13px; }
+.connect-qr-copy p { margin: 4px 0 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.auth-connect-qr { width: 100%; max-width: 430px; margin-top: 12px; }
+.auth-connect-qr .connect-qr { background: var(--panel); }
+.download-connect-qr { margin-bottom: 14px; }
+@media (max-width: 720px) {
+  .auth-connect-qr { display: none; }
+}

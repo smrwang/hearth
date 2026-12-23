@@ -26,7 +26,6 @@ export interface Instance {
   version: string;
   registration: RegistrationMode;
   inviteRequired?: boolean;
-  embedInviteEnabled?: boolean;
   /** 管理端字段。契约未限定标量类型，保留后端原形（字符串或数组）。 */
   embedAllowOrigins?: string | string[];
   minClientVersion?: string;
@@ -450,8 +449,6 @@ export interface EmbedInfo {
   instance: Instance;
   connectUrl: string;
   webUrl: string;
-  inviteCode?: string;
-  inviteExpiresAt?: string;
 }
 
 export interface RtcIceServer {

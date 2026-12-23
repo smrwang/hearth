@@ -80,7 +80,7 @@ func (s *Server) conversationParticipantIDs(convID int64) ([]int64, error) {
 
 func (s *Server) conversationParticipants(convID int64) ([]User, error) {
 	rows, err := s.db.Query(`SELECT u.id, u.username, u.display_name, u.avatar, u.kind, u.role, u.status, COALESCE(u.email, ''), u.bio, u.created_at
-		FROM conversation_members cm JOIN users u ON u.id = cm.user_id WHERE cm.conversation_id = ? ORDER BY u.id`, convID)
+		FROM conversation_members cm JOIN users u ON u.id = cm.user_id WHERE cm.conversation_id = ? AND u.status <> 'deleted' ORDER BY u.id`, convID)
 	if err != nil {
 		return nil, err
 	}

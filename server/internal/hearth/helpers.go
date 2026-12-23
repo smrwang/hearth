@@ -90,11 +90,11 @@ func (s *Server) userByUsername(username string) (User, error) {
 
 func (s *Server) loadInstance(base string) (Instance, error) {
 	var in Instance
-	var inviteRequired, embedInviteEnabled, emailRequired int
+	var inviteRequired, emailRequired int
 	var features, feedbackTemplate, setupCompletedAt string
-	err := s.db.QueryRow(`SELECT name, description, logo, version, registration, invite_required, embed_invite_enabled,
+	err := s.db.QueryRow(`SELECT name, description, logo, version, registration, invite_required,
 		embed_allow_origins, min_client_version, features, announcement, email_required, setup_completed_at, feedback_template FROM instance_settings WHERE id = 1`).
-		Scan(&in.Name, &in.Description, &in.Logo, &in.Version, &in.Registration, &inviteRequired, &embedInviteEnabled,
+		Scan(&in.Name, &in.Description, &in.Logo, &in.Version, &in.Registration, &inviteRequired,
 			&in.EmbedAllowOrigins, &in.MinClientVersion, &features, &in.Announcement, &emailRequired, &setupCompletedAt, &feedbackTemplate)
 	if err != nil {
 		return Instance{}, err
@@ -104,7 +104,6 @@ func (s *Server) loadInstance(base string) (Instance, error) {
 	in.EmailRequired = emailRequired != 0
 	in.SetupCompleted = setupCompletedAt != ""
 	in.InviteRequired = inviteRequired != 0
-	in.EmbedInviteEnabled = embedInviteEnabled != 0
 	in.Features = []string{}
 	_ = json.Unmarshal([]byte(features), &in.Features)
 	if in.Features == nil {

@@ -1,7 +1,6 @@
 package hearth
 
 import (
-	"errors"
 	"html/template"
 	"net/http"
 	"net/url"
@@ -11,8 +10,6 @@ import (
 	qrcode "github.com/skip2/go-qrcode"
 )
 
-const embedInviteTTL = 15 * time.Minute
-
 func connectSchemeURL(base, code string) string {
 	u := "hearth://connect?u=" + url.QueryEscape(base)
 	if code != "" {
@@ -21,118 +18,22 @@ func connectSchemeURL(base, code string) string {
 	return u
 }
 
-// webInviteURL is a plain https link that both phone cameras and the native
-// shell's QR scanner can open. The SPA register page consumes ?invite=CODE.
-func webInviteURL(base, code string) string {
-	u := strings.TrimRight(base, "/") + "/"
-	if code != "" {
-		u += "?invite=" + url.QueryEscape(code)
-	}
-	return u
-}
-
-// ensureEmbedInvite returns the current reusable auto invite (15-minute TTL).
-// The invite is single-use; once consumed, the next call rotates to a fresh one.
-func (s *Server) ensureEmbedInvite(enabled bool) (string, string, error) {
-	if !enabled {
-		return "", "", nil
-	}
-	s.embedMu.Lock()
-	defer s.embedMu.Unlock()
-	now := time.Now().UTC()
-	rows, err := s.db.Query(`SELECT id, code, COALESCE(expires_at, '') FROM invites WHERE auto_embed = 1 AND active = 1 AND used_count < max_uses ORDER BY id DESC`)
-	if err != nil {
-		return "", "", err
-	}
-	type candidate struct {
-		id     int64
-		code   string
-		expiry string
-	}
-	candidates := []candidate{}
-	for rows.Next() {
-		var c candidate
-		if err := rows.Scan(&c.id, &c.code, &c.expiry); err != nil {
-			rows.Close()
-			return "", "", err
-		}
-		candidates = append(candidates, c)
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return "", "", err
-	}
-	rows.Close()
-	for _, c := range candidates {
-		if c.expiry != "" && parseTime(c.expiry).After(now) {
-			return c.code, c.expiry, nil
-		}
-	}
-	// Retire expired auto invites so the table does not accumulate stale rows.
-	for _, c := range candidates {
-		if c.expiry != "" && !parseTime(c.expiry).After(now) {
-			_, _ = s.db.Exec(`UPDATE invites SET active = 0 WHERE id = ?`, c.id)
-		}
-	}
-	expiry := now.Add(embedInviteTTL).Format(time.RFC3339Nano)
-	for i := 0; i < 8; i++ {
-		code, err := randomInviteCode(10)
-		if err != nil {
-			return "", "", err
-		}
-		var n int
-		if err := s.db.QueryRow(`SELECT COUNT(*) FROM invites WHERE code = ?`, code).Scan(&n); err != nil {
-			return "", "", err
-		}
-		if n != 0 {
-			continue
-		}
-		_, err = s.db.Exec(`INSERT INTO invites(code, max_uses, used_count, expires_at, created_at, active, created_by, auto_embed)
-			VALUES (?, 1, 0, ?, ?, 1, NULL, 1)`, code, expiry, now.Format(time.RFC3339Nano))
-		if err != nil {
-			return "", "", err
-		}
-		return code, expiry, nil
-	}
-	return "", "", errors.New("could not generate an embed invite")
-}
-
 type embedInfoResponse struct {
-	Instance        Instance `json:"instance"`
-	ConnectURL      string   `json:"connectUrl"`
-	WebURL          string   `json:"webUrl"`
-	InviteCode      string   `json:"inviteCode,omitempty"`
-	InviteExpiresAt string   `json:"inviteExpiresAt,omitempty"`
+	Instance   Instance `json:"instance"`
+	ConnectURL string   `json:"connectUrl"`
+	WebURL     string   `json:"webUrl"`
 }
 
-func (s *Server) embedInfo(base string, inviteRequested bool) (embedInfoResponse, error) {
+func (s *Server) embedInfo(base string) (embedInfoResponse, error) {
 	inst, err := s.loadInstance(base)
 	if err != nil {
 		return embedInfoResponse{}, err
 	}
-	resp := embedInfoResponse{Instance: inst, ConnectURL: connectSchemeURL(base, ""), WebURL: webInviteURL(base, "")}
-	if inviteRequested && inst.EmbedInviteEnabled {
-		code, expiry, err := s.ensureEmbedInvite(true)
-		if err != nil {
-			return embedInfoResponse{}, err
-		}
-		if code != "" {
-			resp.InviteCode = code
-			resp.InviteExpiresAt = expiry
-			resp.ConnectURL = connectSchemeURL(base, code)
-			resp.WebURL = webInviteURL(base, code)
-		}
-	}
-	return resp, nil
-}
-
-func queryBool(r *http.Request, name string) bool {
-	v := strings.ToLower(strings.TrimSpace(r.URL.Query().Get(name)))
-	return v == "1" || v == "true" || v == "yes"
+	return embedInfoResponse{Instance: inst, ConnectURL: connectSchemeURL(base, ""), WebURL: strings.TrimRight(base, "/") + "/"}, nil
 }
 
 func (s *Server) handleEmbedInfo(w http.ResponseWriter, r *http.Request) {
-	resp, err := s.embedInfo(s.baseURL(r), queryBool(r, "invite"))
+	resp, err := s.embedInfo(s.baseURL(r))
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -141,16 +42,12 @@ func (s *Server) handleEmbedInfo(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleEmbedQR(w http.ResponseWriter, r *http.Request) {
-	resp, err := s.embedInfo(s.baseURL(r), queryBool(r, "invite"))
+	resp, err := s.embedInfo(s.baseURL(r))
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
-	payload := resp.WebURL
-	if resp.InviteCode == "" && strings.TrimSpace(payload) == "" {
-		payload = resp.ConnectURL
-	}
-	png, err := qrcode.Encode(payload, qrcode.Medium, 512)
+	png, err := qrcode.Encode(resp.ConnectURL, qrcode.Medium, 512)
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -200,26 +97,23 @@ func (s *Server) handleEmbedPage(w http.ResponseWriter, r *http.Request) {
 	if theme != "light" && theme != "dark" {
 		theme = "auto"
 	}
-	invite := queryBool(r, "invite")
-	// Generate a code here so the page starts with a valid invite and its QR image matches it.
-	resp, err := s.embedInfo(base, invite)
+	resp, err := s.embedInfo(base)
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
 	qrBase := "../api/v1/embed/qr.png"
-	qrSrc := qrBase + "?invite=" + boolQuery(invite) + "&v=" + strconvItoa(int(time.Now().UnixNano()%1000000000))
-	inviteQuery := boolQuery(invite)
+	qrSrc := qrBase + "?v=" + strconvItoa(int(time.Now().UnixNano()%1000000000))
 	siteName := inst.Name
 	if siteName == "" {
 		siteName = "Hearth"
 	}
 	desc := inst.Description
 	button := "在 Hearth 中打开"
-	hint := "使用手机相机或 Hearth App 扫码：包含邀请码时可直接注册并连接服务器。邀请二维码每 30 秒刷新。"
+	hint := "使用 Hearth App 扫描二维码，直接连接到当前服务器。"
 	if lang == "en" {
 		button = "Open in Hearth"
-		hint = "Scan with your phone camera or the Hearth app. Invite codes register and connect in one step. The QR refreshes every 30 seconds."
+		hint = "Scan with the Hearth app to connect directly to this server."
 	}
 	if desc == "" {
 		if lang == "en" {
@@ -230,7 +124,7 @@ func (s *Server) handleEmbedPage(w http.ResponseWriter, r *http.Request) {
 	}
 	data := map[string]any{
 		"Lang": lang, "Theme": theme, "SiteName": siteName, "Description": desc, "QRSrc": qrSrc,
-		"QRBase": qrBase, "ConnectURL": resp.ConnectURL, "WebURL": resp.WebURL, "Invite": inviteQuery, "Button": button, "Hint": hint,
+		"QRBase": qrBase, "ConnectURL": resp.ConnectURL, "WebURL": resp.WebURL, "Button": button, "Hint": hint,
 	}
 	// frame-ancestors comes from the admin-controlled allow-list.
 	origins := strings.TrimSpace(inst.EmbedAllowOrigins)
@@ -286,17 +180,10 @@ h1{font-size:22px;margin:0 0 6px}p{color:var(--muted);font-size:14px;line-height
 </main>
 <script>
 const img=document.getElementById('qr');
-setInterval(()=>{img.src='{{.QRBase}}?invite={{.Invite}}&v='+Date.now();},30000);
+setInterval(()=>{img.src='{{.QRBase}}?v='+Date.now();},30000);
 </script>
 </body>
 </html>`
-
-func boolQuery(v bool) string {
-	if v {
-		return "1"
-	}
-	return "0"
-}
 
 func (s *Server) handleEmbedSnippet(w http.ResponseWriter, r *http.Request) {
 	base := s.baseURL(r)

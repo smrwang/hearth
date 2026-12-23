@@ -12,9 +12,8 @@
 User { id, username, displayName, avatar, kind: "user"|"agent"|"system", role: "admin"|"user"|"guest",
        status: "active"|"disabled", email?, bio?, createdAt }
 Instance { name, description, logo, url, version, registration: "open"|"invite"|"approval"|"closed",
-           inviteRequired, embedInviteEnabled, minClientVersion, features: string[], announcement?,
+           inviteRequired, minClientVersion, features: string[], announcement?,
            emailEnabled?, emailRequired? }
-InstancePublic := Instance (除 embedInviteEnabled，可保留)
 Attachment { id, key, name, mime, size, url, width?, height? }
 Message { id, conversationId, sender: User, content, contentType: "text"|"markdown",
           replyToId?, replyPreview?, attachments: Attachment[], onBehalfOf?: User,
@@ -63,9 +62,9 @@ OnboardingState { completed: boolean, completedAt?: string }
 
 - `GET /api/v1/instance` → `InstancePublic`（公开，CORS `*`，无需登录）。
 - `GET /api/v1/healthz` → `{ "status":"ok" }`。
-- `GET /embed/connect?theme=auto|light|dark&lang=zh|en&invite=1` → HTML 嵌页（非 /api 路径；iframe 可嵌入；`frame-ancestors` 由 `embedAllowOrigins` 决定，默认 `*`）。
-- `GET /api/v1/embed/info?invite=1|0` → `{ instance, connectUrl: "hearth://connect?u=<urlencoded>", inviteCode?, inviteExpiresAt? }`（公开；`invite=1` 且服务器开启 `embedInviteEnabled` 时生成/复用当前轮换邀请码，TTL 120s，一次性）。
-- `GET /api/v1/embed/qr.png?invite=0|1&v=<ts>` → 二维码 PNG（内容：`hearth://connect?u=<urlencoded baseUrl>[&i=<inviteCode>]`）。`invite=1` 时同上。公开。
+- `GET /embed/connect?theme=auto|light|dark&lang=zh|en` → HTML 嵌页（非 /api 路径；iframe 可嵌入；`frame-ancestors` 由 `embedAllowOrigins` 决定，默认 `*`）。
+- `GET /api/v1/embed/info` → `{ instance, connectUrl: "hearth://connect?u=<urlencoded>", webUrl }`（公开；二维码/连接入口不携带邀请码）。
+- `GET /api/v1/embed/qr.png?v=<ts>` → 二维码 PNG（内容：`hearth://connect?u=<urlencoded baseUrl>`；只用于连接服务器，不携带邀请码）。公开。
 - 管理：`GET /api/v1/admin/embed/snippet` → `{ url: "<server>/embed/connect", snippet: "<iframe ...></iframe>" }`（admin）。
 
 ## 2. 认证与账号
@@ -94,8 +93,8 @@ OnboardingState { completed: boolean, completedAt?: string }
 
 ## 3. 管理后台
 
-- `GET /api/v1/admin/settings` → `Instance` 全量（含 `embedAllowOrigins`、`embedInviteEnabled`、`registration`、`inviteRequired`、`emailEnabled`、`emailRequired`）；不包含 SMTP 凭据。MCP/delegated token 的 `update_server_settings` 仍只修改普通站点字段。
-- `PATCH /api/v1/admin/settings` 体 `{ name?, description?, logo?, registration?, inviteRequired?, embedInviteEnabled?, embedAllowOrigins? }` → `Instance`。邮箱开关与 SMTP 不在此接口修改。
+- `GET /api/v1/admin/settings` → `Instance` 全量（含 `embedAllowOrigins`、`registration`、`inviteRequired`、`emailEnabled`、`emailRequired`）；不包含 SMTP 凭据。MCP/delegated token 的 `update_server_settings` 仍只修改普通站点字段。
+- `PATCH /api/v1/admin/settings` 体 `{ name?, description?, logo?, registration?, inviteRequired?, embedAllowOrigins? }` → `Instance`。邮箱开关与 SMTP 不在此接口修改。
 - `GET /api/v1/admin/email-settings`（仅人类管理员）→ `{ emailRequired, ready, smtp: { host, port, tls, user, from, passwordSet } }`；`smtp.password` 永不返回，响应带 `Cache-Control: no-store`。
 - `PATCH /api/v1/admin/email-settings`（仅人类管理员）体 `{ emailRequired?, smtp?: { host?, port?, tls?, user?, from?, password? } }` → 同上。`smtp.password` 只写；省略或空字符串保持原授权码。开启 `emailRequired=true` 前必须有可用的发信配置，否则 400 `email_not_configured`。`tls` 为 `ssl` / `starttls`；主机留空时由邮箱域名推导（如 `@163.com` → `smtp.163.com`）。环境变量 SMTP 在首次迁移时导入数据库，之后后台数据库配置为准。
 - `GET /api/v1/admin/stats` → `AdminStats`。
@@ -249,7 +248,7 @@ admin:users                       # 仅 admin 可授予（v1 保留）
   - `create_project` {name, key?, description?} (projects:write)、`create_task` {projectId, title, description?, type?, priority?, assigneeId?, dueDate?} (projects:write)、`update_task` {taskId, ...} (projects:write)
   - `list_feedback` {status?, type?, limit?} (feedback:read)、`get_feedback` {feedbackId} (feedback:read)、`create_feedback` {type, title, body} (feedback:write)、`comment_feedback` {feedbackId, body} (feedback:write)
   - `create_thread` {title, body, category?} (forum:write)、`reply_thread` {threadId, body} (forum:write)
-  - `get_server_settings` (settings:read)、`update_server_settings` {name?, description?, logo?, registration?, inviteRequired?, embedInviteEnabled?, embedAllowOrigins?} (settings:write，仅 delegated admin)
+  - `get_server_settings` (settings:read)、`update_server_settings` {name?, description?, logo?, registration?, inviteRequired?, embedAllowOrigins?} (settings:write，仅 delegated admin)
 - `tools/call` 中权限不足返回 JSON-RPC error `{"code": -32003, "message": "forbidden: missing scope ..."}`；参数错误 -32602；未知工具 -32601。
 
 ### 12.4 OpenAPI

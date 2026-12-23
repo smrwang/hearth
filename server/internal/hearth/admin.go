@@ -28,7 +28,7 @@ func (s *Server) handleSearchUsers(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, badRequest("invalid_query", "搜索词过长"))
 		return
 	}
-	query := `SELECT ` + userColumns + ` FROM users WHERE kind <> 'system'`
+	query := `SELECT ` + userColumns + ` FROM users WHERE kind <> 'system' AND status <> 'deleted'`
 	args := []any{}
 	if q != "" {
 		query += ` AND (username LIKE ? ESCAPE '\' OR display_name LIKE ? ESCAPE '\')`
@@ -69,7 +69,7 @@ func (s *Server) handleAdminListUsers(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	where := `kind <> 'system'`
+	where := `kind <> 'system' AND status <> 'deleted'`
 	args := []any{}
 	if q != "" {
 		where += ` AND (username LIKE ? ESCAPE '\' OR display_name LIKE ? ESCAPE '\')`
@@ -380,7 +380,7 @@ func (s *Server) handleAdminStats(w http.ResponseWriter, r *http.Request) {
 		query string
 		dst   *int
 	}{
-		{`SELECT COUNT(*) FROM users WHERE kind = 'user'`, &st.Users},
+		{`SELECT COUNT(*) FROM users WHERE kind = 'user' AND status <> 'deleted'`, &st.Users},
 		{`SELECT COUNT(*) FROM users WHERE kind = 'agent'`, &st.Agents},
 		{`SELECT COUNT(*) FROM groups`, &st.Groups},
 		{`SELECT COUNT(*) FROM projects`, &st.Projects},
@@ -466,9 +466,7 @@ func (s *Server) scanInvite(sc rowScanner) (Invite, error) {
 	}
 	inv.Note = note
 	if createdBy.Valid {
-		if u, err := s.userByID(createdBy.Int64); err == nil {
-			inv.CreatedBy = &u
-		}
+		inv.CreatedByID = createdBy.Int64
 	}
 	inv.Active = active != 0 && inv.UsedCount < inv.MaxUses
 	if expires.Valid {
@@ -481,25 +479,49 @@ func (s *Server) scanInvite(sc rowScanner) (Invite, error) {
 	return inv, nil
 }
 
+func (s *Server) hydrateInviteCreator(inv *Invite) {
+	if inv.CreatedByID <= 0 {
+		return
+	}
+	u, err := s.userByID(inv.CreatedByID)
+	if err == nil && u.Status != "deleted" {
+		inv.CreatedBy = &u
+	}
+}
+
 func (s *Server) handleAdminListInvites(w http.ResponseWriter, r *http.Request) {
 	rows, err := s.db.Query(`SELECT id, code, max_uses, used_count, expires_at, created_at, active, note, created_by FROM invites WHERE auto_embed = 0 ORDER BY id DESC`)
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
-	defer rows.Close()
+	now := timeNow()
 	items := []Invite{}
+	expired := []int64{}
 	for rows.Next() {
 		inv, err := s.scanInvite(rows)
 		if err != nil {
+			rows.Close()
 			s.fail(w, r, err)
 			return
+		}
+		if inv.ExpiresAt != nil && !parseTime(*inv.ExpiresAt).After(now) {
+			expired = append(expired, inv.ID)
+			continue
 		}
 		items = append(items, inv)
 	}
 	if err := rows.Err(); err != nil {
+		rows.Close()
 		s.fail(w, r, err)
 		return
+	}
+	rows.Close()
+	for _, id := range expired {
+		_, _ = s.db.Exec(`DELETE FROM invites WHERE id = ? AND auto_embed = 0`, id)
+	}
+	for i := range items {
+		s.hydrateInviteCreator(&items[i])
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
@@ -578,7 +600,7 @@ func (s *Server) handleAdminDeleteInvite(w http.ResponseWriter, r *http.Request)
 		s.fail(w, r, err)
 		return
 	}
-	res, err := s.db.Exec(`UPDATE invites SET active = 0 WHERE id = ? AND auto_embed = 0`, id)
+	res, err := s.db.Exec(`DELETE FROM invites WHERE id = ? AND auto_embed = 0`, id)
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -587,7 +609,7 @@ func (s *Server) handleAdminDeleteInvite(w http.ResponseWriter, r *http.Request)
 		s.fail(w, r, notFound("invite_not_found", "邀请码不存在"))
 		return
 	}
-	s.addAudit(p.User.ID, "invite.revoke", strconv.FormatInt(id, 10), "")
+	s.addAudit(p.User.ID, "invite.delete", strconv.FormatInt(id, 10), "")
 	w.WriteHeader(http.StatusNoContent)
 }
 

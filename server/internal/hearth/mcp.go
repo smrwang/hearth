@@ -64,7 +64,7 @@ var mcpTools = []mcpTool{
 	{"create_thread", "forum:write", "发布论坛帖子", schemaObject(map[string]any{"title": stringProp(), "body": stringProp(), "category": enumProp("general", "help", "showcase")}, "title", "body")},
 	{"reply_thread", "forum:write", "回复论坛帖子", schemaObject(map[string]any{"threadId": intProp(), "body": stringProp()}, "threadId", "body")},
 	{"get_server_settings", "settings:read", "读取站点设置", schemaObject(map[string]any{})},
-	{"update_server_settings", "settings:write", "修改站点设置", schemaObject(map[string]any{"name": stringProp(), "description": stringProp(), "logo": stringProp(), "registration": enumProp("open", "invite", "approval", "closed"), "inviteRequired": map[string]any{"type": "boolean"}, "embedInviteEnabled": map[string]any{"type": "boolean"}, "embedAllowOrigins": map[string]any{"oneOf": []any{map[string]any{"type": "string"}, map[string]any{"type": "array", "items": map[string]any{"type": "string"}}}}})},
+	{"update_server_settings", "settings:write", "修改站点设置", schemaObject(map[string]any{"name": stringProp(), "description": stringProp(), "logo": stringProp(), "registration": enumProp("open", "invite", "approval", "closed"), "inviteRequired": map[string]any{"type": "boolean"}, "embedAllowOrigins": map[string]any{"oneOf": []any{map[string]any{"type": "string"}, map[string]any{"type": "array", "items": map[string]any{"type": "string"}}}}})},
 }
 
 func (p *principal) allowsScope(scope string) bool {

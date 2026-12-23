@@ -3,6 +3,7 @@ import { CLIENT_DOWNLOADS, CLIENT_RELEASE_URL } from '../lib/downloads';
 import { cx } from '../lib/format';
 import { Icon } from './Icon';
 import { Modal } from './Modal';
+import { ConnectQr } from './ConnectQr';
 
 interface ClientDownloadButtonProps {
   className?: string;
@@ -42,8 +43,9 @@ export function ClientDownloadButton({ className, compact = false }: ClientDownl
       >
         <div className="client-download-list">
           <p className="client-download-intro">
-            无需登录即可下载。选择平台后安装，首次打开输入服务器地址或扫描连接二维码。
+            无需登录即可下载。选择平台后安装，首次打开输入服务器地址，或用 Hearth App 扫描下面的连接二维码。
           </p>
+          <ConnectQr className="download-connect-qr" />
           <div className="client-download-grid">
             {CLIENT_DOWNLOADS.map((client) => (
               <article className="client-download-card" key={client.id}>

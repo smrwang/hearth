@@ -101,14 +101,13 @@ func normalizeEmbedOrigins(raw string) (string, error) {
 }
 
 type settingsPatch struct {
-	Name               *string       `json:"name"`
-	Description        *string       `json:"description"`
-	Logo               *string       `json:"logo"`
-	Registration       *string       `json:"registration"`
-	InviteRequired     *bool         `json:"inviteRequired"`
-	EmbedInviteEnabled *bool         `json:"embedInviteEnabled"`
-	EmbedAllowOrigins  *originsValue `json:"embedAllowOrigins"`
-	FeedbackTemplate   *[]string     `json:"feedbackTemplate"`
+	Name              *string       `json:"name"`
+	Description       *string       `json:"description"`
+	Logo              *string       `json:"logo"`
+	Registration      *string       `json:"registration"`
+	InviteRequired    *bool         `json:"inviteRequired"`
+	EmbedAllowOrigins *originsValue `json:"embedAllowOrigins"`
+	FeedbackTemplate  *[]string     `json:"feedbackTemplate"`
 }
 
 func (p *settingsPatch) validate() error {
@@ -178,9 +177,6 @@ func (s *Server) applySettingsPatch(p *principal, patch settingsPatch) (Instance
 	}
 	if patch.InviteRequired != nil {
 		sets, args, changed = append(sets, "invite_required = ?"), append(args, boolInt(*patch.InviteRequired)), append(changed, "inviteRequired")
-	}
-	if patch.EmbedInviteEnabled != nil {
-		sets, args, changed = append(sets, "embed_invite_enabled = ?"), append(args, boolInt(*patch.EmbedInviteEnabled)), append(changed, "embedInviteEnabled")
 	}
 	if patch.EmbedAllowOrigins != nil {
 		sets, args, changed = append(sets, "embed_allow_origins = ?"), append(args, patch.EmbedAllowOrigins.Value), append(changed, "embedAllowOrigins")

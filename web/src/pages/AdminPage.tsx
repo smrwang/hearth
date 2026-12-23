@@ -7,7 +7,6 @@ import type {
   AdminStats,
   Announcement,
   AuditEntry,
-  EmbedInfo,
   EmbedSnippet,
   Instance,
   ListResponse,
@@ -23,7 +22,6 @@ import {
   formatDateTime,
   platformLabels,
   registrationModeLabel,
-  relativeTime,
   userRoleLabels,
 } from '../lib/format';
 import { toast } from '../lib/toast';
@@ -52,7 +50,6 @@ async function copyText(value: string, label: string) {
 function AdminOverview({ onOpenRequests }: { onOpenRequests: () => void }) {
   const queryClient = useQueryClient();
   const { status: socketStatus } = useSocket();
-  const [qrInvite, setQrInvite] = useState(false);
   const [qrVersion, setQrVersion] = useState(() => Date.now());
 
   const statsQuery = useQuery<AdminStats>({
@@ -74,17 +71,6 @@ function AdminOverview({ onOpenRequests }: { onOpenRequests: () => void }) {
     staleTime: 30 * 1000,
   });
 
-  const embedInfoQuery = useQuery<EmbedInfo>({
-    queryKey: ['embed', 'info', qrInvite ? 1 : 0],
-    queryFn: () =>
-      api.get<EmbedInfo>(`/embed/info${queryString({ invite: qrInvite ? 1 : 0 })}`, {
-        silent: true,
-        auth: false,
-      }),
-    enabled: qrInvite,
-    staleTime: 0,
-    refetchOnWindowFocus: false,
-  });
 
   useEffect(() => {
     if (socketStatus === 'open') {
@@ -95,24 +81,9 @@ function AdminOverview({ onOpenRequests }: { onOpenRequests: () => void }) {
   const stats = statsQuery.data;
   const settings = settingsQuery.data;
   const snippet = snippetQuery.data;
-  const embedInviteEnabled = Boolean(settings?.embedInviteEnabled);
-  const qrUrl = appUrl(
-    `api/v1/embed/qr.png${queryString({ invite: qrInvite ? 1 : 0, v: qrVersion })}`,
-  );
-
-  useEffect(() => {
-    if (!qrInvite || !embedInviteEnabled) return;
-    const timer = window.setInterval(() => {
-      void embedInfoQuery.refetch().finally(() => setQrVersion(Date.now()));
-    }, 25000);
-    return () => window.clearInterval(timer);
-  }, [qrInvite, embedInviteEnabled, embedInfoQuery.refetch]);
+  const qrUrl = appUrl(`api/v1/embed/qr.png${queryString({ v: qrVersion })}`);
 
   function refreshQr() {
-    if (qrInvite) {
-      void embedInfoQuery.refetch().finally(() => setQrVersion(Date.now()));
-      return;
-    }
     setQrVersion(Date.now());
   }
 
@@ -240,35 +211,7 @@ function AdminOverview({ onOpenRequests }: { onOpenRequests: () => void }) {
           <div className="embed-qr-preview">
             <img src={qrUrl} alt="Hearth 扫码连接 / 注册二维码" className="embed-qr-image" />
           </div>
-          <p className="form-note">
-            手机相机或 Hearth App 均可扫描。二维码指向网页地址
-            {qrInvite ? '，邀请码会随链接自动带入注册页' : '，邀请码可在下方开启'}。
-          </p>
-          <Switch
-            checked={qrInvite && embedInviteEnabled}
-            onChange={(value) => {
-              setQrInvite(value);
-              setQrVersion(Date.now());
-            }}
-            label="二维码包含邀请码"
-            description={
-              embedInviteEnabled
-                ? '邀请码有效期为 120 秒，仅可使用一次。'
-                : '可在「站点设置」中开启嵌入邀请码。'
-            }
-            disabled={!embedInviteEnabled}
-          />
-          {qrInvite && (
-            <p className="form-note">
-              {embedInfoQuery.isLoading
-                ? '正在生成一次性邀请码…'
-                : embedInfoQuery.isError
-                  ? '二维码已生成，但邀请码信息读取失败。'
-                  : embedInfoQuery.data?.inviteExpiresAt
-                    ? `邀请码将在 ${relativeTime(embedInfoQuery.data.inviteExpiresAt)} 过期。`
-                    : '二维码内含当前一次性邀请码。'}
-            </p>
-          )}
+          <p className="form-note">用 Hearth App 扫描二维码，直接连接到当前服务器；不包含邀请码。</p>
           <div className="inline-actions">
             <Button variant="secondary" size="sm" icon={<Icon name="refresh" size={14} />} onClick={refreshQr}>
               刷新二维码
@@ -277,9 +220,9 @@ function AdminOverview({ onOpenRequests }: { onOpenRequests: () => void }) {
               variant="ghost"
               size="sm"
               icon={<Icon name="copy" size={14} />}
-              onClick={() => void copyText(embedInfoQuery.data?.webUrl || appUrl(''), '邀请链接')}
+              onClick={() => void copyText(appUrl(''), '连接链接')}
             >
-              复制邀请链接
+              复制连接链接
             </Button>
           </div>
         </section>
@@ -311,7 +254,6 @@ function AdminSettingsTab({ instance }: { instance: Instance }) {
   const [logo, setLogo] = useState(instance.logo || '');
   const [registration, setRegistration] = useState(instance.registration);
   const [inviteRequired, setInviteRequired] = useState(Boolean(instance.inviteRequired));
-  const [embedInviteEnabled, setEmbedInviteEnabled] = useState(Boolean(instance.embedInviteEnabled));
   const [embedAllowOrigins, setEmbedAllowOrigins] = useState(
     Array.isArray(instance.embedAllowOrigins)
       ? instance.embedAllowOrigins.join(', ')
@@ -336,7 +278,6 @@ function AdminSettingsTab({ instance }: { instance: Instance }) {
         logo: logo.trim(),
         registration,
         inviteRequired,
-        embedInviteEnabled,
         embedAllowOrigins: embedAllowOrigins.trim(),
         feedbackTemplate: feedbackTemplate.split('\n').map((line) => line.trim()).filter(Boolean),
       });
@@ -443,13 +384,6 @@ function AdminSettingsTab({ instance }: { instance: Instance }) {
           onChange={setInviteRequired}
           label="邀请码必填"
           description="关闭后，用户可以不填邀请码直接注册。"
-          disabled={saving}
-        />
-        <Switch
-          checked={embedInviteEnabled}
-          onChange={setEmbedInviteEnabled}
-          label="嵌入邀请码"
-          description="允许嵌入页和二维码携带 15 分钟内有效的一次性邀请码。"
           disabled={saving}
         />
       </div>
@@ -942,7 +876,7 @@ function AdminUsersTab() {
   async function deleteUser(target: User) {
     const confirmed = await confirm({
       title: '注销用户',
-      message: `确认注销「${target.displayName || target.username}」？历史消息、反馈和帖子会保留，署名显示为已注销用户。`,
+      message: `确认注销「${target.displayName || target.username}」？账号会从用户列表与成员列表隐藏，历史消息、反馈和帖子保留。`,
       confirmText: '注销',
       danger: true,
     });

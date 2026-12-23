@@ -3,6 +3,7 @@ import { PUBLIC_BASE, publicAsset } from '../lib/api';
 import { useInstance } from '../lib/useInstance';
 import { Icon } from './Icon';
 import { ClientDownloadButton } from './ClientDownloadButton';
+import { ConnectQr } from './ConnectQr';
 
 interface AuthLayoutProps {
   title: string;
@@ -79,6 +80,9 @@ export function AuthLayout({ title, subtitle, children, footer }: AuthLayoutProp
             )}
             {children}
             {footer && <div className="auth-card-footer">{footer}</div>}
+          </div>
+          <div className="auth-connect-qr">
+            <ConnectQr />
           </div>
           <p className="auth-panel-foot">
             {instance?.name || 'Hearth'} · {instance?.url || PUBLIC_BASE}

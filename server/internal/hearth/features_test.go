@@ -3,6 +3,7 @@ package hearth
 import (
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 )
 
@@ -502,4 +503,85 @@ func TestLoginRateLimitByIPAndUsername(t *testing.T) {
 		api.expect("POST", "/api/v1/auth/login", map[string]any{"login": "rate-limit-user", "password": "wrong"}, "", http.StatusUnauthorized)
 	}
 	api.expect("POST", "/api/v1/auth/login", map[string]any{"login": "rate-limit-user", "password": "wrong"}, "", http.StatusTooManyRequests)
+}
+
+func TestDeletedUserHiddenFromLists(t *testing.T) {
+	api := newTestAPI(t)
+	adminTok := api.token(api.admin)
+	userID, _ := api.register("vanish-user", "vanish-pass-123")
+	group := api.expect("POST", "/api/v1/groups", map[string]any{"name": "Vanish Group"}, adminTok, http.StatusCreated)
+	groupID := idOf(group["id"])
+	api.expect("POST", fmt.Sprintf("/api/v1/groups/%d/members", groupID), map[string]any{"userId": userID}, adminTok, http.StatusNoContent)
+	api.expect("PATCH", fmt.Sprintf("/api/v1/admin/users/%d", userID), map[string]any{"role": "moderator"}, adminTok, http.StatusOK)
+	project := api.expect("POST", "/api/v1/projects", map[string]any{"key": "VANISH", "name": "Vanish Project"}, adminTok, http.StatusCreated)
+	projectID := idOf(project["id"])
+	api.expect("POST", fmt.Sprintf("/api/v1/projects/%d/members", projectID), map[string]any{"userId": userID, "role": "member"}, adminTok, http.StatusNoContent)
+
+	api.expect("DELETE", fmt.Sprintf("/api/v1/admin/users/%d", userID), nil, adminTok, http.StatusNoContent)
+	users := api.expect("GET", "/api/v1/admin/users?q=vanish-user", nil, adminTok, http.StatusOK)
+	if listHasID(users, userID) {
+		t.Fatalf("deleted user still in admin list: %v", users)
+	}
+	search := api.expect("GET", "/api/v1/users?q=vanish-user", nil, adminTok, http.StatusOK)
+	if listHasID(search, userID) {
+		t.Fatalf("deleted user still in user search: %v", search)
+	}
+	groupDetail := api.expect("GET", fmt.Sprintf("/api/v1/groups/%d", groupID), nil, adminTok, http.StatusOK)
+	for _, raw := range groupDetail["members"].([]any) {
+		member := raw.(map[string]any)
+		if idOf(member["user"].(map[string]any)["id"]) == userID {
+			t.Fatalf("deleted user still in group members: %v", groupDetail)
+		}
+	}
+	projectDetail := api.expect("GET", fmt.Sprintf("/api/v1/projects/%d", projectID), nil, adminTok, http.StatusOK)
+	for _, raw := range projectDetail["members"].([]any) {
+		member := raw.(map[string]any)
+		if idOf(member["user"].(map[string]any)["id"]) == userID {
+			t.Fatalf("deleted user still in project members: %v", projectDetail)
+		}
+	}
+}
+
+func TestInviteDeleteAndExpiryCleanup(t *testing.T) {
+	api := newTestAPI(t)
+	adminTok := api.token(api.admin)
+	created := api.expect("POST", "/api/v1/admin/invites", map[string]any{"maxUses": 1, "expiresInHours": 24, "note": "delete me"}, adminTok, http.StatusCreated)
+	inviteID := idOf(created["id"])
+	api.expect("DELETE", fmt.Sprintf("/api/v1/admin/invites/%d", inviteID), nil, adminTok, http.StatusNoContent)
+	listed := api.expect("GET", "/api/v1/admin/invites", nil, adminTok, http.StatusOK)
+	if listHasID(listed, inviteID) {
+		t.Fatalf("deleted invite still listed: %v", listed)
+	}
+	expired := api.expect("POST", "/api/v1/admin/invites", map[string]any{"maxUses": 1, "expiresInHours": 24}, adminTok, http.StatusCreated)
+	expiredID := idOf(expired["id"])
+	if _, err := api.srv.db.Exec(`UPDATE invites SET expires_at = ? WHERE id = ?`, "2000-01-01T00:00:00Z", expiredID); err != nil {
+		t.Fatalf("expire invite: %v", err)
+	}
+	listed = api.expect("GET", "/api/v1/admin/invites", nil, adminTok, http.StatusOK)
+	if listHasID(listed, expiredID) {
+		t.Fatalf("expired invite still listed: %v", listed)
+	}
+	var remaining int
+	if err := api.srv.db.QueryRow(`SELECT COUNT(*) FROM invites WHERE id = ?`, expiredID).Scan(&remaining); err != nil {
+		t.Fatalf("check expired invite: %v", err)
+	}
+	if remaining != 0 {
+		t.Fatalf("expired invite was not removed")
+	}
+}
+
+func TestPublicEmbedQRHasNoInvite(t *testing.T) {
+	api := newTestAPI(t)
+	info := api.expect("GET", "/api/v1/embed/info?invite=1", nil, "", http.StatusOK)
+	if _, ok := info["inviteCode"]; ok {
+		t.Fatalf("embed info still exposes invite code: %v", info)
+	}
+	connectURL := str(info["connectUrl"])
+	if !strings.HasPrefix(connectURL, "hearth://connect?u=") || strings.Contains(connectURL, "&i=") {
+		t.Fatalf("unexpected connect URL: %q", connectURL)
+	}
+	if str(info["webUrl"]) == "" {
+		t.Fatalf("missing web URL: %v", info)
+	}
+	api.expect("GET", "/api/v1/embed/qr.png", nil, "", http.StatusOK)
 }
