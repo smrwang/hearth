@@ -40,9 +40,9 @@ export const CLIENT_DOWNLOADS: ClientDownload[] = [
     id: 'windows',
     platform: 'Windows',
     version: '0.3.0',
-    note: 'x64 安装包 · Tauri 桌面客户端',
-    href: `${DESKTOP_ASSET_BASE}/Hearth-Windows-0.3.0-x64-setup.exe`,
-    action: '下载安装包',
+    note: 'x64 可执行文件 · Tauri 桌面客户端（免安装）',
+    href: `${DESKTOP_ASSET_BASE}/Hearth-Windows-0.3.0-x64.exe`,
+    action: '下载可执行文件',
     download: true,
   },
   {

@@ -118,7 +118,7 @@ Web 登录后进入**机器人**：创建机器人 → 生成令牌（选 delega
 | Android | [Hearth-Android-0.3.0.apk](https://github.com/smrwang/hearth/releases/download/clients-0.3.0/Hearth-Android-0.3.0.apk) | 扫码 / 手输地址 | minSdk 26 / target 34；内置 SPA；release 变体使用本地 debug 签名 |
 | HarmonyOS NEXT | [Hearth-HarmonyOS-0.3.0.hap](https://github.com/smrwang/hearth/releases/download/clients-0.3.0/Hearth-HarmonyOS-0.3.0.hap) | Scan Kit 扫码 / 手输地址 | API 12 兼容目标；内置 SPA；自签测试证书；后台推送未接入 |
 | 桌面（Linux） | [Hearth-Linux-0.3.0-amd64.deb](https://github.com/smrwang/hearth/releases/download/clients-0.3.0/Hearth-Linux-0.3.0-amd64.deb) / [可执行文件](https://github.com/smrwang/hearth/releases/download/clients-0.3.0/Hearth-Linux-0.3.0-x86_64) | 手输地址 / 粘贴 `hearth://connect?...` | Tauri 2；WebKitGTK |
-| 桌面（Windows） | [Hearth-Windows-0.3.0-x64-setup.exe](https://github.com/smrwang/hearth/releases/download/clients-0.3.0/Hearth-Windows-0.3.0-x64-setup.exe) | 手输地址 / 粘贴 `hearth://connect?...` | Tauri 2；NSIS 安装包 |
+| 桌面（Windows） | [Hearth-Windows-0.3.0-x64.exe](https://github.com/smrwang/hearth/releases/download/clients-0.3.0/Hearth-Windows-0.3.0-x64.exe) | 手输地址 / 粘贴 `hearth://connect?...` | Tauri 2；x64 可执行文件（免安装） |
 
 所有外壳识别统一连接串：`hearth://connect?u=<urlencoded server url>`，以及服务器 `/embed/connect` 页面与连接二维码。二维码只用于把手机 App 连接到当前服务器，不携带邀请码；登录页、下载客户端弹窗和管理后台都可获取二维码。外壳向 Web 暴露 `window.hearthShell.notify(title, body, link)` 与 `window.hearthShell.switchServer()`；Web 在页面隐藏时调用它发本地系统通知。
 
@@ -222,4 +222,4 @@ cd harmony && hvigorw --mode module -p module=entry@default -p product=default -
 - **移动端导航**：底部导航收敛为消息 / 反馈 / 通知 / 更多四项（标题“通知”），更多抽屉移除消息、反馈、通知等重复入口和重复的设置入口；当前页面所属分组通过“更多”高亮。
 - **竖屏布局**：底部导航预留安全区高度，内容区底部留白同步适配；反馈搜索框在手机竖屏独占一行，筛选控件换行排列；390×844 下检查聊天、反馈、项目、通知、群目录、管理后台、机器人、设置、关于页，无横向溢出、无 console/page error。
 - **客户端版本**：Android 版本号 11 / 0.3.0，HarmonyOS 版本号 2000009 / 0.3.0，桌面端 0.3.0；下载面板与 README 链接更新到 `clients-0.3.0`。
-- **构建验证**：`go vet ./...`、`go test ./...` 通过（28 个 Go 测试）；`cd web && npm run build` 通过；Android/HarmonyOS 0.3.0 构建通过；Linux 桌面 0.3.0 `.deb` 与可执行文件构建通过。
+- **构建验证**：`go vet ./...`、`go test ./...` 通过（28 个 Go 测试）；`cd web && npm run build` 通过；Android/HarmonyOS 0.3.0 构建通过；Linux 桌面 0.3.0 `.deb` 与可执行文件构建通过；Windows x64 0.3.0 可执行文件由 Desktop builds workflow 构建通过。
